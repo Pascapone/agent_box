@@ -1,0 +1,1 @@
+C:/Users/pasca/Coding/agent-in-a-box/AGENTS.md

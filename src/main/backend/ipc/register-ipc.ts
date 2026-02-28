@@ -1,0 +1,206 @@
+import { app } from 'electron'
+import { join } from 'node:path'
+import type {
+  McpToolCreateInput,
+  McpToolUpdateInput,
+  SettingsUpdateInput,
+  WorkspacePortAvailabilityInput,
+  WorkspacePortMapping,
+  WorkspaceCreateInput,
+  WorkspaceDeleteInput
+} from '../../../shared/contracts'
+import { AppError } from '../domain/errors'
+import { createDatabase, runMigrations } from '../persistence/database'
+import { IpcDispatcher } from './dispatcher'
+import { WorkspaceRepository } from '../repositories/workspace.repository'
+import { SettingsRepository } from '../repositories/settings.repository'
+import { LogsRepository } from '../repositories/logs.repository'
+import { McpToolRepository } from '../repositories/mcp.repository'
+import { RuntimeAdapterDockerCli } from '../runtime/docker-runtime'
+import { NodeCommandRunner } from '../runtime/command-runner'
+import { LoggingModule } from '../services/logging.module'
+import { VSCodeConnector } from '../adapters/vscode-connector'
+import { SettingsModule } from '../services/settings.module'
+import { WorkspaceModule } from '../services/workspace.module'
+import { MCPModule } from '../services/mcp.module'
+import { SecretStore } from '../adapters/secret-store'
+import {
+  ensureBoolean,
+  ensureNumber,
+  ensureObject,
+  ensureOptionalString,
+  ensureStringRecord,
+  ensureString,
+  ensureStringArray
+} from '../utils/validators'
+import { PortPolicyService } from '../services/port-policy.service'
+
+function validatePortMapping(input: unknown): WorkspacePortMapping {
+  const object = ensureObject(input, 'workspace port mapping must be an object.')
+  const protocolRaw = object.protocol === undefined ? 'tcp' : ensureString(object.protocol, 'protocol')
+  if (protocolRaw !== 'tcp' && protocolRaw !== 'udp') {
+    throw new AppError({
+      category: 'ValidationError',
+      userMessage: 'Field "protocol" must be tcp or udp.'
+    })
+  }
+
+  return {
+    hostPort: ensureNumber(object.hostPort, 'hostPort'),
+    containerPort: ensureNumber(object.containerPort, 'containerPort'),
+    protocol: protocolRaw
+  }
+}
+
+function validateWorkspaceCreate(input: unknown): WorkspaceCreateInput {
+  const object = ensureObject(input, 'workspace.create payload must be an object.')
+  const rawPorts = object.ports
+  if (rawPorts !== undefined && !Array.isArray(rawPorts)) {
+    throw new AppError({
+      category: 'ValidationError',
+      userMessage: 'Field "ports" must be an array.'
+    })
+  }
+
+  return {
+    name: ensureString(object.name, 'name'),
+    description: ensureOptionalString(object.description, 'description'),
+    baseImage: ensureString(object.baseImage, 'baseImage'),
+    ports: rawPorts === undefined ? [] : rawPorts.map((entry) => validatePortMapping(entry)),
+    environment: object.environment === undefined ? undefined : ensureStringRecord(object.environment, 'environment'),
+    startupCommand: ensureOptionalString(object.startupCommand, 'startupCommand'),
+    importPath: ensureOptionalString(object.importPath, 'importPath')
+  }
+}
+
+function validateWorkspacePortAvailability(input: unknown): WorkspacePortAvailabilityInput {
+  const object = ensureObject(input, 'workspace.portAvailability payload must be an object.')
+  if (!Array.isArray(object.ports)) {
+    throw new AppError({
+      category: 'ValidationError',
+      userMessage: 'Field "ports" must be an array.'
+    })
+  }
+
+  return {
+    ports: object.ports.map((entry) => validatePortMapping(entry)),
+    excludeWorkspaceId: ensureOptionalString(object.excludeWorkspaceId, 'excludeWorkspaceId')
+  }
+}
+
+function validateWorkspaceDelete(input: unknown): WorkspaceDeleteInput {
+  const object = ensureObject(input, 'workspace.delete payload must be an object.')
+  return {
+    id: ensureString(object.id, 'id'),
+    confirmationName: ensureString(object.confirmationName, 'confirmationName')
+  }
+}
+
+function validateSettingsUpdate(input: unknown): SettingsUpdateInput {
+  const object = ensureObject(input, 'settings.update payload must be an object.')
+  const output: SettingsUpdateInput = {}
+
+  if (object.vscodePath !== undefined) {
+    output.vscodePath = object.vscodePath === null ? null : ensureString(object.vscodePath, 'vscodePath')
+  }
+  if (object.vscodeAutoDetect !== undefined) {
+    output.vscodeAutoDetect = ensureBoolean(object.vscodeAutoDetect, 'vscodeAutoDetect')
+  }
+  if (object.defaultBaseImage !== undefined) {
+    output.defaultBaseImage = ensureString(object.defaultBaseImage, 'defaultBaseImage')
+  }
+  if (object.defaultWorkspacePath !== undefined) {
+    output.defaultWorkspacePath = ensureString(object.defaultWorkspacePath, 'defaultWorkspacePath')
+  }
+
+  return output
+}
+
+function validateMcpCreate(input: unknown): McpToolCreateInput {
+  const object = ensureObject(input, 'mcpTool.create payload must be an object.')
+  return {
+    name: ensureString(object.name, 'name'),
+    command: ensureString(object.command, 'command'),
+    args: object.args === undefined ? [] : ensureStringArray(object.args, 'args'),
+    secretValue: ensureOptionalString(object.secretValue, 'secretValue')
+  }
+}
+
+function validateMcpUpdate(input: unknown): McpToolUpdateInput {
+  const object = ensureObject(input, 'mcpTool.update payload must be an object.')
+  const status = object.status
+  if (status !== undefined && status !== 'running' && status !== 'stopped' && status !== 'error') {
+    throw new AppError({
+      category: 'ValidationError',
+      userMessage: 'Field "status" must be running, stopped or error.'
+    })
+  }
+
+  return {
+    id: ensureString(object.id, 'id'),
+    name: object.name === undefined ? undefined : ensureString(object.name, 'name'),
+    command: object.command === undefined ? undefined : ensureString(object.command, 'command'),
+    args: object.args === undefined ? undefined : ensureStringArray(object.args, 'args'),
+    status: status as McpToolUpdateInput['status']
+  }
+}
+
+export function registerBackendIpc(): void {
+  const dbPath = join(app.getPath('userData'), 'agent-in-a-box.sqlite')
+  const database = createDatabase(dbPath)
+  runMigrations(database)
+
+  const workspaceRepository = new WorkspaceRepository(database)
+  const settingsRepository = new SettingsRepository(database)
+  const logsRepository = new LogsRepository(database)
+  const mcpRepository = new McpToolRepository(database)
+
+  const runtime = new RuntimeAdapterDockerCli(new NodeCommandRunner())
+  const logging = new LoggingModule(logsRepository)
+  const vscodeConnector = new VSCodeConnector()
+  const portPolicyService = new PortPolicyService(workspaceRepository)
+  const settingsModule = new SettingsModule(settingsRepository, runtime, vscodeConnector)
+  const workspaceModule = new WorkspaceModule(
+    workspaceRepository,
+    runtime,
+    logging,
+    vscodeConnector,
+    settingsRepository,
+    portPolicyService
+  )
+  const mcpModule = new MCPModule(mcpRepository, new SecretStore(), runtime, logging)
+
+  logging.runRetention(30)
+
+  const dispatcher = new IpcDispatcher()
+
+  dispatcher.register('workspace.list', async () => workspaceModule.list())
+  dispatcher.register('workspace.create', async (payload) => workspaceModule.create(validateWorkspaceCreate(payload)))
+  dispatcher.register('workspace.start', async (payload) => workspaceModule.start(ensureString(payload, 'id')))
+  dispatcher.register('workspace.stop', async (payload) => workspaceModule.stop(ensureString(payload, 'id')))
+  dispatcher.register('workspace.delete', async (payload) => workspaceModule.delete(validateWorkspaceDelete(payload)))
+  dispatcher.register('workspace.connect', async (payload) => workspaceModule.connect(ensureString(payload, 'id')))
+  dispatcher.register('workspace.portAvailability', async (payload) =>
+    workspaceModule.portAvailability(validateWorkspacePortAvailability(payload))
+  )
+
+  dispatcher.register('settings.get', async () => settingsModule.getSettings())
+  dispatcher.register('settings.update', async (payload) => settingsModule.updateSettings(validateSettingsUpdate(payload)))
+  dispatcher.register('settings.detectVscodePath', async () => ({ vscodePath: settingsModule.detectVscodePath() }))
+  dispatcher.register('docker.healthCheck', async () => runtime.healthCheck())
+
+  dispatcher.register('mcpTool.list', async () => mcpModule.list())
+  dispatcher.register('mcpTool.create', async (payload) => mcpModule.create(validateMcpCreate(payload)))
+  dispatcher.register('mcpTool.update', async (payload) => mcpModule.update(validateMcpUpdate(payload)))
+  dispatcher.register('mcpTool.delete', async (payload) => mcpModule.delete(ensureString(payload, 'id')))
+
+  dispatcher.register('secret.set', async (payload) => {
+    const input = ensureObject(payload, 'secret.set payload must be an object.')
+    return mcpModule.setSecret(ensureString(input.key, 'key'), ensureString(input.value, 'value'))
+  })
+  dispatcher.register('secret.delete', async (payload) => {
+    const input = ensureObject(payload, 'secret.delete payload must be an object.')
+    return mcpModule.deleteSecret(ensureString(input.key, 'key'))
+  })
+  dispatcher.register('secret.getRef', async (payload) => mcpModule.getSecretRef(ensureString(payload, 'key')))
+}

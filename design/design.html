@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>Agent Box: Industrial Terminal</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@300;400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap"
+        rel="stylesheet" />
+    <link
+        href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+        rel="stylesheet" />
+    <link
+        href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+        rel="stylesheet" />
+    <script>
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        primary: "#39ff14", // Electric Lime as requested for accents
+                        "background-light": "#f8f6f8",
+                        "background-dark": "#121212", // Overriding to match the "Industrial Terminal" request of dark charcoal
+                        "surface-dark": "#1e1e1e",
+                        "border-dark": "#333333",
+                        "text-dim": "#888888",
+                    },
+                    fontFamily: {
+                        display: ["Work Sans", "sans-serif"],
+                        mono: ["JetBrains Mono", "monospace"],
+                    },
+                    boxShadow: {
+                        'glow': '0 0 10px rgba(57, 255, 20, 0.5)',
+                        'glow-red': '0 0 10px rgba(239, 68, 68, 0.5)',
+                    }
+                },
+            },
+        }
+    </script>
+    <style>
+        /* Custom scrollbar for terminal feel */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: #121212;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #333;
+            border-radius: 0px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: #555;
+        }
+
+        .scanline {
+            background: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0) 50%, rgba(0, 0, 0, 0.1) 50%, rgba(0, 0, 0, 0.1));
+            background-size: 100% 4px;
+            pointer-events: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 50;
+            opacity: 0.15;
+        }
+    </style>
+</head>
+
+<body
+    class="bg-background-light dark:bg-background-dark text-slate-900 dark:text-slate-100 font-display overflow-hidden h-screen flex">
+    <!-- Optional subtle scanline effect -->
+    <div class="scanline pointer-events-none fixed inset-0 z-50"></div>
+    <!-- Sidebar -->
+    <aside
+        class="w-20 lg:w-64 flex-shrink-0 border-r border-border-dark bg-background-dark flex flex-col justify-between z-40 relative">
+        <div class="flex flex-col h-full">
+            <!-- Logo Area -->
+            <div class="h-16 flex items-center justify-center lg:justify-start lg:px-6 border-b border-border-dark">
+                <div class="size-8 rounded bg-primary flex items-center justify-center shrink-0 shadow-glow">
+                    <span class="material-symbols-outlined text-black font-bold text-xl">terminal</span>
+                </div>
+                <div class="hidden lg:flex flex-col ml-3">
+                    <h1 class="text-primary font-mono font-bold text-lg leading-none tracking-tighter">AGENT_BOX</h1>
+                    <span class="text-text-dim text-[10px] font-mono mt-1">SYS.V.2.0.4</span>
+                </div>
+            </div>
+            <!-- Navigation -->
+            <nav class="flex-1 overflow-y-auto py-6 flex flex-col gap-2 px-3">
+                <a class="group flex items-center gap-3 px-3 py-3 rounded bg-surface-dark border border-primary/20 hover:border-primary transition-all"
+                    href="#">
+                    <span class="material-symbols-outlined text-primary">hard_drive</span>
+                    <span class="hidden lg:block text-sm font-mono text-primary font-medium">Nodes</span>
+                </a>
+                <a class="group flex items-center gap-3 px-3 py-3 rounded hover:bg-surface-dark transition-colors border border-transparent hover:border-border-dark"
+                    href="#">
+                    <span class="material-symbols-outlined text-text-dim group-hover:text-slate-200">memory</span>
+                    <span
+                        class="hidden lg:block text-sm font-mono text-text-dim group-hover:text-slate-200">Registry</span>
+                </a>
+                <a class="group flex items-center gap-3 px-3 py-3 rounded hover:bg-surface-dark transition-colors border border-transparent hover:border-border-dark"
+                    href="#">
+                    <span class="material-symbols-outlined text-text-dim group-hover:text-slate-200">wifi_off</span>
+                    <span
+                        class="hidden lg:block text-sm font-mono text-text-dim group-hover:text-slate-200">Network</span>
+                </a>
+                <a class="group flex items-center gap-3 px-3 py-3 rounded hover:bg-surface-dark transition-colors border border-transparent hover:border-border-dark"
+                    href="#">
+                    <span class="material-symbols-outlined text-text-dim group-hover:text-slate-200">terminal</span>
+                    <span class="hidden lg:block text-sm font-mono text-text-dim group-hover:text-slate-200">Logs</span>
+                </a>
+                <div class="mt-4 border-t border-border-dark pt-4 lg:hidden">
+                    <!-- Spacer for mobile icon grouping -->
+                </div>
+                <div
+                    class="hidden lg:block mt-4 px-3 text-[10px] text-text-dim font-mono uppercase tracking-widest mb-2">
+                    System</div>
+                <a class="group flex items-center gap-3 px-3 py-3 rounded hover:bg-surface-dark transition-colors border border-transparent hover:border-border-dark"
+                    href="#">
+                    <span class="material-symbols-outlined text-text-dim group-hover:text-slate-200">settings</span>
+                    <span
+                        class="hidden lg:block text-sm font-mono text-text-dim group-hover:text-slate-200">Settings</span>
+                </a>
+            </nav>
+            <!-- User Profile -->
+            <div class="p-4 border-t border-border-dark">
+                <div class="flex items-center gap-3">
+                    <div class="size-10 bg-surface-dark rounded border border-border-dark flex items-center justify-center shrink-0"
+                        data-alt="User avatar"
+                        style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuC9cUhO9L0m83cCFRc3tqanrB5ijHALfiL_ZF7dK9J0g21BiggSjOGqrNUl_rKYBUzQQ9N5E4S4gUOdNIT464cWTPtVH8E7IcxkvXXUvGqAC_cfsNAY25CS_sdcDs2i6U2KZ_Ds0iPWS664kQgrX9rOqUPU63QP4J-_sO57kgPD3BvPVn15ZAxtes8N0AdLgT-WG_cWU40kApeijnsJwxNGb1bYWFLXRyWSFljtozlGbRGUxn3wPW28KqFym7CsU-AeizzTqbEakHY'); background-size: cover; background-position: center;">
+                    </div>
+                    <div class="hidden lg:flex flex-col overflow-hidden">
+                        <span class="text-xs font-mono text-white truncate">ADMIN_USER</span>
+                        <span class="text-[10px] font-mono text-green-500 truncate flex items-center gap-1">
+                            <span class="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
+                            ONLINE
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </aside>
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col min-w-0 bg-background-dark z-40 overflow-hidden relative">
+        <!-- Header / Top Bar -->
+        <header
+            class="h-16 border-b border-border-dark flex items-center justify-between px-6 bg-background-dark/95 backdrop-blur z-20">
+            <div class="flex flex-col">
+                <h2 class="text-xl font-mono font-bold text-white tracking-tight">SYSTEM_NODES</h2>
+                <div class="flex items-center gap-4 text-xs font-mono text-text-dim">
+                    <span>ACTIVE_WORKSPACES: <span class="text-primary">4/12</span></span>
+                    <span class="text-border-dark">|</span>
+                    <span>MEMORY_LOAD: <span class="text-yellow-500">34%</span></span>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <button
+                    class="hidden md:flex items-center gap-2 px-4 py-2 bg-surface-dark border border-border-dark hover:border-primary/50 text-white text-xs font-mono uppercase tracking-wider rounded transition-all">
+                    <span class="material-symbols-outlined text-base">refresh</span>
+                    <span>Refresh_Bus</span>
+                </button>
+                <button
+                    class="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary/90 text-black text-xs font-mono font-bold uppercase tracking-wider rounded shadow-glow transition-all">
+                    <span class="material-symbols-outlined text-base">add_circle</span>
+                    <span>Initialize_Node</span>
+                </button>
+            </div>
+        </header>
+        <!-- Filters Toolbar -->
+        <div
+            class="border-b border-border-dark bg-surface-dark/50 px-6 py-3 flex gap-3 overflow-x-auto no-scrollbar items-center">
+            <span class="material-symbols-outlined text-text-dim">filter_alt</span>
+            <div class="h-6 w-px bg-border-dark mx-1"></div>
+            <button
+                class="group flex items-center gap-2 px-3 py-1.5 bg-background-dark border border-border-dark hover:border-primary/50 rounded text-xs font-mono text-text-dim hover:text-white transition-all whitespace-nowrap">
+                STATUS: ALL
+                <span class="material-symbols-outlined text-sm">arrow_drop_down</span>
+            </button>
+            <button
+                class="group flex items-center gap-2 px-3 py-1.5 bg-background-dark border border-border-dark hover:border-primary/50 rounded text-xs font-mono text-text-dim hover:text-white transition-all whitespace-nowrap">
+                TYPE: DOCKER
+                <span class="material-symbols-outlined text-sm">arrow_drop_down</span>
+            </button>
+            <button
+                class="group flex items-center gap-2 px-3 py-1.5 bg-background-dark border border-border-dark hover:border-primary/50 rounded text-xs font-mono text-text-dim hover:text-white transition-all whitespace-nowrap">
+                ENV: PROD
+                <span class="material-symbols-outlined text-sm">arrow_drop_down</span>
+            </button>
+            <button
+                class="group flex items-center gap-2 px-3 py-1.5 bg-background-dark border border-border-dark hover:border-primary/50 rounded text-xs font-mono text-text-dim hover:text-white transition-all whitespace-nowrap">
+                REGION: LOCAL
+                <span class="material-symbols-outlined text-sm">arrow_drop_down</span>
+            </button>
+            <div class="flex-1"></div>
+            <div
+                class="flex items-center bg-background-dark border border-border-dark rounded px-2 py-1.5 max-w-[200px]">
+                <span class="material-symbols-outlined text-text-dim text-sm">search</span>
+                <input
+                    class="bg-transparent border-none text-xs font-mono text-white focus:ring-0 placeholder-text-dim/50 w-full p-0 pl-2 h-auto"
+                    placeholder="SEARCH_QUERY..." type="text" />
+            </div>
+        </div>
+        <!-- Scrollable Table Content -->
+        <div class="flex-1 overflow-auto p-6">
+            <div class="rounded border border-border-dark bg-surface-dark overflow-hidden">
+                <table class="w-full text-left border-collapse">
+                    <thead
+                        class="bg-background-dark border-b border-border-dark text-xs uppercase font-mono text-text-dim tracking-wider sticky top-0 z-10">
+                        <tr>
+                            <th class="px-6 py-4 font-medium w-32 border-r border-border-dark">NODE_ID</th>
+                            <th class="px-6 py-4 font-medium w-64 border-r border-border-dark">AGENT_ALIAS</th>
+                            <th class="px-6 py-4 font-medium w-40 border-r border-border-dark">STATUS</th>
+                            <th class="px-6 py-4 font-medium w-32 border-r border-border-dark">UPTIME</th>
+                            <th class="px-6 py-4 font-medium border-r border-border-dark">MCP_TOOLS</th>
+                            <th class="px-6 py-4 font-medium text-right">ACTION</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-border-dark text-sm font-mono">
+                        <!-- Row 1 -->
+                        <tr class="group hover:bg-white/5 transition-colors">
+                            <td class="px-6 py-4 text-text-dim border-r border-border-dark group-hover:text-white">
+                                AB-001</td>
+                            <td class="px-6 py-4 text-primary font-bold border-r border-border-dark">
+                                CODE_REFACTOR_BOT
+                            </td>
+                            <td class="px-6 py-4 border-r border-border-dark">
+                                <div class="flex items-center gap-2">
+                                    <div class="w-2 h-2 rounded-full bg-primary shadow-glow animate-pulse"></div>
+                                    <span class="text-primary text-xs font-bold">RUNNING</span>
+                                </div>
+                            </td>
+                            <td class="px-6 py-4 text-text-dim border-r border-border-dark">24H:12M</td>
+                            <td class="px-6 py-4 text-slate-300 border-r border-border-dark">
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim mr-1">Filesystem</span>
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim">Git</span>
+                            </td>
+                            <td class="px-6 py-4 text-right">
+                                <button
+                                    class="text-red-500 hover:text-red-400 text-xs font-bold uppercase hover:underline">TERMINATE</button>
+                            </td>
+                        </tr>
+                        <!-- Row 2 -->
+                        <tr class="group hover:bg-white/5 transition-colors">
+                            <td class="px-6 py-4 text-text-dim border-r border-border-dark group-hover:text-white">
+                                AB-002</td>
+                            <td class="px-6 py-4 text-primary font-bold border-r border-border-dark">
+                                DATA_SCRAPER_V1
+                            </td>
+                            <td class="px-6 py-4 border-r border-border-dark">
+                                <div class="flex items-center gap-2">
+                                    <div class="w-2 h-2 rounded-full bg-primary shadow-glow"></div>
+                                    <span class="text-primary text-xs font-bold">RUNNING</span>
+                                </div>
+                            </td>
+                            <td class="px-6 py-4 text-text-dim border-r border-border-dark">02H:45M</td>
+                            <td class="px-6 py-4 text-slate-300 border-r border-border-dark">
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim mr-1">Fetch</span>
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim">Browser</span>
+                            </td>
+                            <td class="px-6 py-4 text-right">
+                                <button
+                                    class="text-red-500 hover:text-red-400 text-xs font-bold uppercase hover:underline">TERMINATE</button>
+                            </td>
+                        </tr>
+                        <!-- Row 3 -->
+                        <tr class="group hover:bg-white/5 transition-colors">
+                            <td class="px-6 py-4 text-text-dim border-r border-border-dark group-hover:text-white">
+                                AB-003</td>
+                            <td class="px-6 py-4 text-slate-400 border-r border-border-dark">
+                                DEBUG_ASSISTANT
+                            </td>
+                            <td class="px-6 py-4 border-r border-border-dark">
+                                <div class="flex items-center gap-2">
+                                    <div class="w-2 h-2 rounded-full bg-slate-600"></div>
+                                    <span class="text-slate-500 text-xs font-bold">STOPPED</span>
+                                </div>
+                            </td>
+                            <td class="px-6 py-4 text-text-dim border-r border-border-dark">--</td>
+                            <td class="px-6 py-4 text-slate-300 border-r border-border-dark">
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim mr-1">LSP</span>
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim">GDB</span>
+                            </td>
+                            <td class="px-6 py-4 text-right">
+                                <button
+                                    class="text-primary hover:text-white text-xs font-bold uppercase hover:underline">BOOT</button>
+                            </td>
+                        </tr>
+                        <!-- Row 4 -->
+                        <tr class="group hover:bg-white/5 transition-colors bg-red-900/10">
+                            <td class="px-6 py-4 text-red-300 border-r border-border-dark group-hover:text-red-200">
+                                AB-004</td>
+                            <td class="px-6 py-4 text-red-400 font-bold border-r border-border-dark">
+                                DEPLOY_PIPELINE
+                            </td>
+                            <td class="px-6 py-4 border-r border-border-dark">
+                                <div class="flex items-center gap-2">
+                                    <div class="w-2 h-2 rounded-full bg-red-500 shadow-glow-red animate-ping"></div>
+                                    <span class="text-red-500 text-xs font-bold">ERROR</span>
+                                </div>
+                            </td>
+                            <td class="px-6 py-4 text-red-400/50 border-r border-border-dark">00H:00M</td>
+                            <td class="px-6 py-4 text-red-300 border-r border-border-dark">
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim mr-1">Docker</span>
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim">AWS</span>
+                            </td>
+                            <td class="px-6 py-4 text-right">
+                                <button
+                                    class="text-primary hover:text-white text-xs font-bold uppercase hover:underline">DIAGNOSE</button>
+                            </td>
+                        </tr>
+                        <!-- Row 5 -->
+                        <tr class="group hover:bg-white/5 transition-colors">
+                            <td class="px-6 py-4 text-text-dim border-r border-border-dark group-hover:text-white">
+                                AB-005</td>
+                            <td class="px-6 py-4 text-slate-400 border-r border-border-dark">
+                                TEST_RUNNER_X
+                            </td>
+                            <td class="px-6 py-4 border-r border-border-dark">
+                                <div class="flex items-center gap-2">
+                                    <div class="w-2 h-2 rounded-full border border-yellow-500"></div>
+                                    <span class="text-yellow-500 text-xs font-bold">IDLE</span>
+                                </div>
+                            </td>
+                            <td class="px-6 py-4 text-text-dim border-r border-border-dark">12H:30M</td>
+                            <td class="px-6 py-4 text-slate-300 border-r border-border-dark">
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim mr-1">PyTest</span>
+                                <span
+                                    class="inline-flex items-center px-2 py-0.5 rounded bg-background-dark border border-border-dark text-[10px] text-text-dim">JUnit</span>
+                            </td>
+                            <td class="px-6 py-4 text-right">
+                                <button
+                                    class="text-primary hover:text-white text-xs font-bold uppercase hover:underline">WAKE</button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <!-- Bottom Section: Hardware Registry -->
+            <div class="mt-8">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-white text-sm font-mono font-bold tracking-tight flex items-center gap-2">
+                        <span class="material-symbols-outlined text-primary text-lg">memory</span>
+                        HARDWARE_REGISTRY_//_MCP_TOOLS
+                    </h3>
+                    <div class="h-px bg-border-dark flex-1 ml-4"></div>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <!-- Card 1 -->
+                    <div
+                        class="bg-surface-dark border border-border-dark p-4 rounded hover:border-primary/50 transition-all cursor-pointer group">
+                        <div class="flex justify-between items-start mb-3">
+                            <span
+                                class="material-symbols-outlined text-text-dim group-hover:text-primary">database</span>
+                            <span
+                                class="text-[10px] text-primary bg-primary/10 px-1.5 py-0.5 rounded font-mono">ACTIVE</span>
+                        </div>
+                        <h4 class="text-white font-mono text-sm font-bold mb-1">POSTGRES_CONNECTOR</h4>
+                        <p class="text-text-dim text-xs font-mono mb-3">v.14.2 // Read-Write Access</p>
+                        <div class="w-full bg-background-dark h-1 rounded overflow-hidden">
+                            <div class="bg-primary h-full w-[80%]"></div>
+                        </div>
+                        <div class="flex justify-between mt-1 text-[10px] font-mono text-text-dim">
+                            <span>LOAD</span>
+                            <span>80%</span>
+                        </div>
+                    </div>
+                    <!-- Card 2 -->
+                    <div
+                        class="bg-surface-dark border border-border-dark p-4 rounded hover:border-primary/50 transition-all cursor-pointer group">
+                        <div class="flex justify-between items-start mb-3">
+                            <span class="material-symbols-outlined text-text-dim group-hover:text-primary">api</span>
+                            <span
+                                class="text-[10px] text-primary bg-primary/10 px-1.5 py-0.5 rounded font-mono">ACTIVE</span>
+                        </div>
+                        <h4 class="text-white font-mono text-sm font-bold mb-1">OPENAI_GPT4_API</h4>
+                        <p class="text-text-dim text-xs font-mono mb-3">Restricted // Token Limit: 8k</p>
+                        <div class="w-full bg-background-dark h-1 rounded overflow-hidden">
+                            <div class="bg-primary h-full w-[45%]"></div>
+                        </div>
+                        <div class="flex justify-between mt-1 text-[10px] font-mono text-text-dim">
+                            <span>QUOTA</span>
+                            <span>45%</span>
+                        </div>
+                    </div>
+                    <!-- Card 3 -->
+                    <div
+                        class="bg-surface-dark border border-border-dark p-4 rounded hover:border-primary/50 transition-all cursor-pointer group">
+                        <div class="flex justify-between items-start mb-3">
+                            <span
+                                class="material-symbols-outlined text-text-dim group-hover:text-primary">folder_open</span>
+                            <span
+                                class="text-[10px] text-yellow-500 bg-yellow-500/10 px-1.5 py-0.5 rounded font-mono">IDLE</span>
+                        </div>
+                        <h4 class="text-white font-mono text-sm font-bold mb-1">LOCAL_FS_ACCESS</h4>
+                        <p class="text-text-dim text-xs font-mono mb-3">/usr/local/var/www</p>
+                        <div class="w-full bg-background-dark h-1 rounded overflow-hidden">
+                            <div class="bg-yellow-500 h-full w-[10%]"></div>
+                        </div>
+                        <div class="flex justify-between mt-1 text-[10px] font-mono text-text-dim">
+                            <span>IOPS</span>
+                            <span>LOW</span>
+                        </div>
+                    </div>
+                    <!-- Card 4 (Add New) -->
+                    <div
+                        class="bg-background-dark border border-border-dark border-dashed p-4 rounded hover:border-primary hover:bg-surface-dark transition-all cursor-pointer flex flex-col items-center justify-center h-full min-h-[140px] group">
+                        <span
+                            class="material-symbols-outlined text-border-dark group-hover:text-primary text-4xl mb-2 transition-colors">add</span>
+                        <span
+                            class="text-text-dim group-hover:text-white font-mono text-xs font-bold">MOUNT_NEW_TOOL</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <!-- Status Footer -->
+        <footer
+            class="h-8 border-t border-border-dark bg-background-dark flex items-center justify-between px-4 text-[10px] font-mono text-text-dim z-20">
+            <div class="flex items-center gap-4">
+                <span class="flex items-center gap-1.5">
+                    <span class="w-1.5 h-1.5 bg-primary rounded-full"></span>
+                    SYSTEM_STATUS: NOMINAL
+                </span>
+                <span class="hidden sm:inline">|</span>
+                <span class="hidden sm:inline">UPTIME: 45D 12H 03M 22S</span>
+            </div>
+            <div class="flex items-center gap-4">
+                <span>ETH0: 192.168.1.45</span>
+                <span class="hidden sm:inline">|</span>
+                <span>V.2.0.4-STABLE</span>
+            </div>
+        </footer>
+    </main>
+</body>
+
+</html>

@@ -1,0 +1,272 @@
+import { randomUUID } from 'node:crypto'
+import type {
+  WorkspacePortAvailability,
+  WorkspacePortAvailabilityInput,
+  WorkspacePortMapping,
+  Workspace,
+  WorkspaceCreateInput,
+  WorkspaceDeleteInput
+} from '../../../shared/contracts'
+import { AppError } from '../domain/errors'
+import type { WorkspaceRepository } from '../repositories/workspace.repository'
+import type { RuntimeAdapterDockerCli } from '../runtime/docker-runtime'
+import type { LoggingModule } from './logging.module'
+import type { VSCodeConnector } from '../adapters/vscode-connector'
+import type { SettingsRepository } from '../repositories/settings.repository'
+import type { PortPolicyService } from './port-policy.service'
+
+const NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9-_]{1,62}$/
+const PORT_RANGE_MIN = 1
+const PORT_RANGE_MAX = 65535
+
+export class WorkspaceModule {
+  constructor(
+    private readonly workspaceRepository: WorkspaceRepository,
+    private readonly runtime: RuntimeAdapterDockerCli,
+    private readonly logging: LoggingModule,
+    private readonly vscodeConnector: VSCodeConnector,
+    private readonly settingsRepository: SettingsRepository,
+    private readonly portPolicyService: PortPolicyService
+  ) {}
+
+  async list(): Promise<Workspace[]> {
+    const records = this.workspaceRepository.list()
+    return records.map((record) => ({
+      id: record.id,
+      name: record.name,
+      description: record.description ?? undefined,
+      baseImage: record.baseImage,
+      status: record.status,
+      uptime: this.toUptime(record.lastStartedAt, record.status),
+      mcpTools: record.mcpTools,
+      ports: record.ports.map((port) => ({
+        hostPort: port.hostPort,
+        containerPort: port.containerPort,
+        protocol: port.protocol
+      }))
+    }))
+  }
+
+  async create(input: WorkspaceCreateInput): Promise<Workspace> {
+    const name = input.name.trim()
+    if (!NAME_PATTERN.test(name)) {
+      throw new AppError({
+        category: 'ValidationError',
+        userMessage: 'Workspace name must be 2-63 chars and contain only alphanumeric, dash, underscore.'
+      })
+    }
+
+    if (this.workspaceRepository.getByName(name)) {
+      throw new AppError({
+        category: 'ValidationError',
+        userMessage: `Workspace "${name}" already exists.`
+      })
+    }
+
+    const requestedPorts = this.normalizePorts(input.ports ?? [])
+    this.validatePorts(requestedPorts)
+
+    const availability = await this.portPolicyService.getAvailability(requestedPorts)
+    const unavailablePort = availability.find((entry) => !entry.available)
+    if (unavailablePort) {
+      const conflictHint = unavailablePort.conflictingWorkspaceId
+        ? ` (workspace: ${unavailablePort.conflictingWorkspaceId})`
+        : ''
+      throw new AppError({
+        category: 'PolicyError',
+        userMessage: `Port ${unavailablePort.hostPort}/${unavailablePort.protocol} is not available: ${unavailablePort.reason}${conflictHint}.`
+      })
+    }
+
+    await this.runtime.ensureLinuxImage(input.baseImage)
+
+    const id = randomUUID()
+    const containerName = `aib-${name.toLowerCase()}-${id.slice(0, 8)}`
+    const volumeName = `aib-volume-${id}`
+
+    await this.runtime.createWorkspaceRuntime({
+      containerName,
+      volumeName,
+      baseImage: input.baseImage,
+      ports: requestedPorts
+    })
+
+    const record = this.workspaceRepository.create({
+      id,
+      name,
+      description: input.description,
+      baseImage: input.baseImage,
+      status: 'stopped',
+      containerName,
+      volumeName,
+      mcpTools: [],
+      ports: requestedPorts
+    })
+
+    this.logging.logWorkspace(record.id, 'info', 'workspace.create', `Workspace ${record.name} created.`)
+
+    await this.runtime.startContainer(record.containerName)
+    const started = this.workspaceRepository.updateStatus(record.id, 'running')
+    this.logging.logWorkspace(record.id, 'info', 'workspace.start', `Workspace ${record.name} auto-started after create.`)
+
+    return {
+      id: started.id,
+      name: started.name,
+      description: started.description ?? undefined,
+      baseImage: started.baseImage,
+      status: started.status,
+      uptime: this.toUptime(started.lastStartedAt, started.status),
+      mcpTools: started.mcpTools,
+      ports: started.ports.map((port) => ({
+        hostPort: port.hostPort,
+        containerPort: port.containerPort,
+        protocol: port.protocol
+      }))
+    }
+  }
+
+  async portAvailability(input: WorkspacePortAvailabilityInput): Promise<WorkspacePortAvailability[]> {
+    const ports = this.normalizePorts(input.ports ?? [])
+    this.validatePorts(ports)
+    return this.portPolicyService.getAvailability(ports, {
+      excludeWorkspaceId: input.excludeWorkspaceId
+    })
+  }
+
+  async start(id: string): Promise<Workspace> {
+    const record = this.requireWorkspace(id)
+    await this.runtime.startContainer(record.containerName)
+    const updated = this.workspaceRepository.updateStatus(id, 'running')
+    this.logging.logWorkspace(id, 'info', 'workspace.start', `Workspace ${updated.name} started.`)
+
+    return this.toWorkspace(updated)
+  }
+
+  async stop(id: string): Promise<Workspace> {
+    const record = this.requireWorkspace(id)
+    await this.runtime.stopContainer(record.containerName)
+    const updated = this.workspaceRepository.updateStatus(id, 'stopped')
+    this.logging.logWorkspace(id, 'info', 'workspace.stop', `Workspace ${updated.name} stopped.`)
+
+    return this.toWorkspace(updated)
+  }
+
+  async delete(input: WorkspaceDeleteInput): Promise<{ id: string }> {
+    const record = this.requireWorkspace(input.id)
+    if (record.name !== input.confirmationName) {
+      throw new AppError({
+        category: 'PolicyError',
+        userMessage: 'Delete blocked: confirmation name does not match exactly.'
+      })
+    }
+
+    const cleanup = await this.runtime.deleteWorkspaceRuntime(record.containerName, record.volumeName)
+    this.workspaceRepository.remove(record.id)
+
+    this.logging.logWorkspace(
+      record.id,
+      cleanup.containerDeleted && cleanup.volumeDeleted ? 'info' : 'warn',
+      'workspace.delete',
+      `Workspace ${record.name} deleted.`,
+      cleanup
+    )
+
+    return { id: record.id }
+  }
+
+  async connect(id: string): Promise<{ id: string; connected: boolean }> {
+    const record = this.requireWorkspace(id)
+    const settings = this.settingsRepository.getSettings()
+    await this.vscodeConnector.connect(settings.vscodePath, {
+      workspaceName: record.name,
+      containerName: record.containerName
+    })
+
+    this.logging.logWorkspace(id, 'info', 'workspace.connect', `Workspace ${record.name} connected to VSCode.`)
+    return { id, connected: true }
+  }
+
+  private requireWorkspace(id: string) {
+    const record = this.workspaceRepository.getById(id)
+    if (!record) {
+      throw new AppError({
+        category: 'ValidationError',
+        userMessage: `Workspace ${id} not found.`
+      })
+    }
+
+    return record
+  }
+
+  private toWorkspace(record: ReturnType<WorkspaceRepository['getById']> extends infer T ? Exclude<T, null> : never): Workspace {
+    return {
+      id: record.id,
+      name: record.name,
+      description: record.description ?? undefined,
+      baseImage: record.baseImage,
+      status: record.status,
+      uptime: this.toUptime(record.lastStartedAt, record.status),
+      mcpTools: record.mcpTools,
+      ports: record.ports.map((port) => ({
+        hostPort: port.hostPort,
+        containerPort: port.containerPort,
+        protocol: port.protocol
+      }))
+    }
+  }
+
+  private normalizePorts(ports: WorkspacePortMapping[]): WorkspacePortMapping[] {
+    return ports.map((port) => ({
+      hostPort: port.hostPort,
+      containerPort: port.containerPort,
+      protocol: port.protocol ?? 'tcp'
+    }))
+  }
+
+  private validatePorts(ports: WorkspacePortMapping[]): void {
+    const seen = new Set<string>()
+    for (const port of ports) {
+      if (!Number.isInteger(port.hostPort) || port.hostPort < PORT_RANGE_MIN || port.hostPort > PORT_RANGE_MAX) {
+        throw new AppError({
+          category: 'ValidationError',
+          userMessage: `Host port must be an integer between ${PORT_RANGE_MIN} and ${PORT_RANGE_MAX}.`
+        })
+      }
+
+      if (!Number.isInteger(port.containerPort) || port.containerPort < PORT_RANGE_MIN || port.containerPort > PORT_RANGE_MAX) {
+        throw new AppError({
+          category: 'ValidationError',
+          userMessage: `Container port must be an integer between ${PORT_RANGE_MIN} and ${PORT_RANGE_MAX}.`
+        })
+      }
+
+      if (port.protocol !== 'tcp' && port.protocol !== 'udp') {
+        throw new AppError({
+          category: 'ValidationError',
+          userMessage: 'Protocol must be tcp or udp.'
+        })
+      }
+
+      const key = `${port.hostPort}/${port.protocol}`
+      if (seen.has(key)) {
+        throw new AppError({
+          category: 'ValidationError',
+          userMessage: `Duplicate host port mapping detected: ${key}.`
+        })
+      }
+      seen.add(key)
+    }
+  }
+
+  private toUptime(lastStartedAt: string | null, status: Workspace['status']): string | undefined {
+    if (!lastStartedAt || status !== 'running') {
+      return undefined
+    }
+
+    const diffMs = Date.now() - new Date(lastStartedAt).getTime()
+    const minutes = Math.max(0, Math.floor(diffMs / 60000))
+    const hours = Math.floor(minutes / 60)
+    const restMinutes = minutes % 60
+    return `${hours}h ${restMinutes}m`
+  }
+}

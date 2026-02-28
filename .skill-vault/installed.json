@@ -1,0 +1,78 @@
+{
+  "brainstorming": {
+    "version": "0.0.0",
+    "installed_at": "2026-02-28T00:46:24.779650",
+    "frameworks": [
+      "codex",
+      "opencode",
+      "antigravity",
+      "claude"
+    ],
+    "file_hashes": {
+      "SKILL.md": "99561768b8c95f4b39acca3d26e038cb"
+    }
+  },
+  "session-handoff": {
+    "version": "0.0.0",
+    "installed_at": "2026-02-28T00:46:49.974952",
+    "frameworks": [
+      "codex",
+      "opencode",
+      "antigravity",
+      "claude"
+    ],
+    "file_hashes": {
+      "SKILL.md": "5c0444f8ba7f41f39aaf06bf7a54e102",
+      "evals\\model-expectations.md": "779e6e1ca6f38ea8fdf67a74ae454cbc",
+      "evals\\results-opus-baseline.md": "5eab06d235a635ec14fd5201ac285d2d",
+      "evals\\setup_test_env.py": "60b24f466d4efd863018603ac58999bc",
+      "evals\\test-scenarios.md": "35186674cbef9322f0eb8851b1a3cbc6",
+      "references\\handoff-template.md": "e6c31e0b48a4b7b313976704b9dea6de",
+      "references\\resume-checklist.md": "0ac0b750f51c8b664fea20d73178d39c",
+      "scripts\\check_staleness.py": "a96f49dcd68bc50174e7ccef6ddcb667",
+      "scripts\\create_handoff.py": "d853ba08a3bad7eb634c329890ae758f",
+      "scripts\\list_handoffs.py": "dd485aa29e895f08040b8a342419785b",
+      "scripts\\validate_handoff.py": "25b84c31d8a67bd667ef8925413068ed",
+      "scripts\\__pycache__\\validate_handoff.cpython-313.pyc": "01a333cd551e0d5b71aac1ecf36987dc"
+    }
+  },
+  "skill-creator": {
+    "version": "0.0.0",
+    "installed_at": "2026-02-28T00:46:50.085686",
+    "frameworks": [
+      "codex",
+      "opencode",
+      "antigravity",
+      "claude"
+    ],
+    "file_hashes": {
+      "LICENSE.txt": "0ba5044c64ef53cb0189c9546081e228",
+      "SKILL.md": "0f723e1359b86855d72d7d79cc5c710f",
+      "references\\output-patterns.md": "1c7717a4d1ef57282e3728334626e5d9",
+      "references\\workflows.md": "a0488ac5d6a399d16961d178e0854cfc",
+      "scripts\\init_skill.py": "d7b9aad7aac35e7650ea10b1e9a823b9",
+      "scripts\\package_skill.py": "071c99fc2872361570b9e75ec95439cf",
+      "scripts\\quick_validate.py": "1c14726b2f21750beffe0bef97c7f8d9",
+      "scripts\\__pycache__\\quick_validate.cpython-312.pyc": "02eb95e42d6c40f221196048723f61c1"
+    }
+  },
+  "writing-clearly-and-concisely": {
+    "version": "0.0.0",
+    "installed_at": "2026-02-28T00:46:50.182407",
+    "frameworks": [
+      "codex",
+      "opencode",
+      "antigravity",
+      "claude"
+    ],
+    "file_hashes": {
+      "signs-of-ai-writing.md": "30df82aea551dc80667e5e5ed43567d6",
+      "SKILL.md": "84d39c4527fc3dc37f60dd15d14a5f96",
+      "elements-of-style\\01-introductory.md": "eef209a7015ca33a7791f838863dd838",
+      "elements-of-style\\02-elementary-rules-of-usage.md": "242c355a78deceb9d63724f1dd52c2bc",
+      "elements-of-style\\03-elementary-principles-of-composition.md": "b65bb3a16842b7bc4332a50243c536c2",
+      "elements-of-style\\04-a-few-matters-of-form.md": "23821059b8b27f0101a0441e86085ef8",
+      "elements-of-style\\05-words-and-expressions-commonly-misused.md": "9f855eb611192aaffc567374b5fc107b"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { IpcApi } from '../shared/contracts'
+
+const appApi: IpcApi = {
+  workspace: {
+    list: () => ipcRenderer.invoke('workspace.list'),
+    create: (input) => ipcRenderer.invoke('workspace.create', input),
+    start: (id) => ipcRenderer.invoke('workspace.start', id),
+    stop: (id) => ipcRenderer.invoke('workspace.stop', id),
+    delete: (input) => ipcRenderer.invoke('workspace.delete', input),
+    connect: (id) => ipcRenderer.invoke('workspace.connect', id),
+    portAvailability: (input) => ipcRenderer.invoke('workspace.portAvailability', input)
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('settings.get'),
+    update: (input) => ipcRenderer.invoke('settings.update', input),
+    detectVscodePath: () => ipcRenderer.invoke('settings.detectVscodePath')
+  },
+  docker: {
+    healthCheck: () => ipcRenderer.invoke('docker.healthCheck')
+  },
+  mcpTool: {
+    list: () => ipcRenderer.invoke('mcpTool.list'),
+    create: (input) => ipcRenderer.invoke('mcpTool.create', input),
+    update: (input) => ipcRenderer.invoke('mcpTool.update', input),
+    delete: (id) => ipcRenderer.invoke('mcpTool.delete', id)
+  },
+  secret: {
+    set: (input) => ipcRenderer.invoke('secret.set', input),
+    delete: (input) => ipcRenderer.invoke('secret.delete', input),
+    getRef: (key) => ipcRenderer.invoke('secret.getRef', key)
+  }
+}
+
+if (process.contextIsolated) {
+  contextBridge.exposeInMainWorld('appApi', appApi)
+} else {
+  ;(window as unknown as { appApi: IpcApi }).appApi = appApi
+}

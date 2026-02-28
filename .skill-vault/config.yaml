@@ -1,0 +1,10 @@
+enabled_frameworks:
+- codex
+- opencode
+- antigravity
+- claude
+installed_skills: {}
+name: agent-in-a-box
+path: C:\Users\pasca\Coding\agent-in-a-box
+vault_branch: main
+vault_remote: origin
