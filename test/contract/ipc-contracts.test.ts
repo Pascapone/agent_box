@@ -10,6 +10,7 @@ import { SettingsModule } from '../../../src/main/backend/services/settings.modu
 import { MCPModule } from '../../../src/main/backend/services/mcp.module.js'
 import { LoggingModule } from '../../../src/main/backend/services/logging.module.js'
 import { VSCodeConnector } from '../../../src/main/backend/adapters/vscode-connector.js'
+import { ShellConnector } from '../../../src/main/backend/adapters/shell-connector.js'
 import { SecretStore } from '../../../src/main/backend/adapters/secret-store.js'
 import { PortPolicyService } from '../../../src/main/backend/services/port-policy.service.js'
 
@@ -35,6 +36,9 @@ const workspaceModule = new WorkspaceModule(
   runtime as unknown as Parameters<typeof WorkspaceModule>[1],
   new LoggingModule(new LogsRepository(db)),
   new VSCodeConnector(),
+  new ShellConnector({
+    async launch(): Promise<void> {}
+  }),
   new SettingsRepository(db),
   new PortPolicyService(new WorkspaceRepository(db))
 )

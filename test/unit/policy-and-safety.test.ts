@@ -7,6 +7,7 @@ import { LogsRepository } from '../../../src/main/backend/repositories/logs.repo
 import { WorkspaceModule } from '../../../src/main/backend/services/workspace.module.js'
 import { LoggingModule } from '../../../src/main/backend/services/logging.module.js'
 import { VSCodeConnector } from '../../../src/main/backend/adapters/vscode-connector.js'
+import { ShellConnector } from '../../../src/main/backend/adapters/shell-connector.js'
 import { redactSensitive } from '../../../src/main/backend/utils/redaction.js'
 import { PortPolicyService } from '../../../src/main/backend/services/port-policy.service.js'
 
@@ -37,6 +38,9 @@ const module = new WorkspaceModule(
   runtime,
   logging,
   new VSCodeConnector(),
+  new ShellConnector({
+    async launch(): Promise<void> {}
+  }),
   settingsRepository,
   new PortPolicyService(workspaceRepository)
 )

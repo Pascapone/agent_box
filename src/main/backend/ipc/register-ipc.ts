@@ -20,6 +20,7 @@ import { RuntimeAdapterDockerCli } from '../runtime/docker-runtime'
 import { NodeCommandRunner } from '../runtime/command-runner'
 import { LoggingModule } from '../services/logging.module'
 import { VSCodeConnector } from '../adapters/vscode-connector'
+import { ShellConnector } from '../adapters/shell-connector'
 import { SettingsModule } from '../services/settings.module'
 import { WorkspaceModule } from '../services/workspace.module'
 import { MCPModule } from '../services/mcp.module'
@@ -158,6 +159,7 @@ export function registerBackendIpc(): void {
   const runtime = new RuntimeAdapterDockerCli(new NodeCommandRunner())
   const logging = new LoggingModule(logsRepository)
   const vscodeConnector = new VSCodeConnector()
+  const shellConnector = new ShellConnector()
   const portPolicyService = new PortPolicyService(workspaceRepository)
   const settingsModule = new SettingsModule(settingsRepository, runtime, vscodeConnector)
   const workspaceModule = new WorkspaceModule(
@@ -165,6 +167,7 @@ export function registerBackendIpc(): void {
     runtime,
     logging,
     vscodeConnector,
+    shellConnector,
     settingsRepository,
     portPolicyService
   )
@@ -180,6 +183,7 @@ export function registerBackendIpc(): void {
   dispatcher.register('workspace.stop', async (payload) => workspaceModule.stop(ensureString(payload, 'id')))
   dispatcher.register('workspace.delete', async (payload) => workspaceModule.delete(validateWorkspaceDelete(payload)))
   dispatcher.register('workspace.connect', async (payload) => workspaceModule.connect(ensureString(payload, 'id')))
+  dispatcher.register('workspace.connectShell', async (payload) => workspaceModule.connectShell(ensureString(payload, 'id')))
   dispatcher.register('workspace.portAvailability', async (payload) =>
     workspaceModule.portAvailability(validateWorkspacePortAvailability(payload))
   )
@@ -203,4 +207,5 @@ export function registerBackendIpc(): void {
     return mcpModule.deleteSecret(ensureString(input.key, 'key'))
   })
   dispatcher.register('secret.getRef', async (payload) => mcpModule.getSecretRef(ensureString(payload, 'key')))
+
 }

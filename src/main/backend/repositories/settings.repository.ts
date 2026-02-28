@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { Settings, SettingsUpdateInput } from '../../../shared/contracts'
+import type { Settings } from '../../../shared/contracts'
 
 const SETTINGS_DEFAULTS: Settings = {
   dockerStatus: 'unhealthy',
@@ -34,7 +34,7 @@ export class SettingsRepository {
     }
   }
 
-  update(partial: SettingsUpdateInput & Partial<Pick<Settings, 'dockerStatus'>>): Settings {
+  update(partial: Partial<Settings>): Settings {
     this.ensureDefaults()
     for (const [key, value] of Object.entries(partial)) {
       if (value !== undefined) {

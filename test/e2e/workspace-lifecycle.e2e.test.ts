@@ -7,6 +7,7 @@ import { LogsRepository } from '../../../src/main/backend/repositories/logs.repo
 import { WorkspaceModule } from '../../../src/main/backend/services/workspace.module.js'
 import { LoggingModule } from '../../../src/main/backend/services/logging.module.js'
 import { VSCodeConnector } from '../../../src/main/backend/adapters/vscode-connector.js'
+import { ShellConnector } from '../../../src/main/backend/adapters/shell-connector.js'
 import { PortPolicyService } from '../../../src/main/backend/services/port-policy.service.js'
 
 class RuntimeStateStub {
@@ -43,6 +44,9 @@ const module = new WorkspaceModule(
   runtime as unknown as Parameters<typeof WorkspaceModule>[1],
   new LoggingModule(new LogsRepository(db)),
   new VSCodeConnector(),
+  new ShellConnector({
+    async launch(): Promise<void> {}
+  }),
   new SettingsRepository(db),
   new PortPolicyService(new WorkspaceRepository(db))
 )

@@ -132,6 +132,7 @@ export type IpcChannel =
   | 'workspace.stop'
   | 'workspace.delete'
   | 'workspace.connect'
+  | 'workspace.connectShell'
   | 'workspace.portAvailability'
   | 'settings.get'
   | 'settings.update'
@@ -153,6 +154,7 @@ export interface IpcApi {
     stop: (id: string) => Promise<IpcResult<Workspace>>
     delete: (input: WorkspaceDeleteInput) => Promise<IpcResult<{ id: string }>>
     connect: (id: string) => Promise<IpcResult<{ id: string; connected: boolean }>>
+    connectShell: (id: string) => Promise<IpcResult<{ id: string; connected: boolean }>>
     portAvailability: (input: WorkspacePortAvailabilityInput) => Promise<IpcResult<WorkspacePortAvailability[]>>
   }
   settings: {

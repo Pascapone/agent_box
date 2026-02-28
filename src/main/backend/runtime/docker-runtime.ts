@@ -8,6 +8,7 @@ export interface RuntimeWorkspaceConfig {
   volumeName: string
   baseImage: string
   ports?: WorkspacePortMapping[]
+  environment?: Record<string, string>
 }
 
 export class RuntimeAdapterDockerCli {
@@ -80,6 +81,7 @@ export class RuntimeAdapterDockerCli {
       const protocolSegment = port.protocol === 'tcp' ? '' : `/${port.protocol}`
       return ['-p', `${port.hostPort}:${port.containerPort}${protocolSegment}`]
     })
+    const environmentArgs = Object.entries(config.environment ?? {}).flatMap(([key, value]) => ['--env', `${key}=${value}`])
 
     await this.runOrThrow(
       'docker',
@@ -90,6 +92,7 @@ export class RuntimeAdapterDockerCli {
         config.containerName,
         '-v',
         `${config.volumeName}:/workspace`,
+        ...environmentArgs,
         ...portArgs,
         config.baseImage,
         'tail',

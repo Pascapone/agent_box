@@ -11,6 +11,7 @@ Die Workspaces laufen mit hoher Autonomie (inkl. Root-Rechten im Container), wae
 Die App fokussiert sich in v1 auf:
 - schnelles Erstellen und Verwalten von Workspace-Containern,
 - reproduzierbare Verbindung zu VSCode Remote,
+- reproduzierbare Verbindung zu einer interaktiven Workspace-Shell (PowerShell-Start + Container-Shell),
 - saubere Trennung sensibler MCP-Secrets vom Workspace.
 
 ## 2. Scope und Rahmenbedingungen
@@ -73,12 +74,13 @@ Hybrid-Ansatz: modularer Monolith fuer v1-Geschwindigkeit, mit frueh eingefuehrt
 
 - `ContainerRuntime` (v1-Implementierung: Docker Desktop WSL2)
 - `IDEConnector` (v1-Implementierung: VSCode)
+- `ShellConnector` (v1-Implementierung: Windows PowerShell Launcher; Strategie-basiert erweiterbar)
 - `SecretStore` (v1-Implementierung: Windows Credential Manager / DPAPI)
 
 ### 4.3 Hauptmodule und Verantwortungen
 
 - `WorkspaceModule`
-  - Use Cases: `Create`, `Start`, `Stop`, `Delete`, `Connect`.
+  - Use Cases: `Create`, `Start`, `Stop`, `Delete`, `Connect`, `ConnectShell`.
   - Enforced Safety (z. B. exakte Namensbestaetigung bei Delete).
   - Orchestriert Runtime, Persistenz und Logging.
 
@@ -114,6 +116,10 @@ Optionale Felder:
 - `environment variables`
 - `startup command`
 
+Default-Verhalten bei neuen Workspaces:
+- Die App setzt, falls nicht explizit vom Nutzer gesetzt, `HOST=0.0.0.0` und `HOSTNAME=0.0.0.0`.
+- Ziel ist ein reibungsloser Zugriff auf Dev-Server ueber freigegebene Ports ohne manuelle `--host`-Flags.
+
 Port-Management ist in v1 Pflichtumfang:
 - Port-Mappings werden pro Workspace als Host<->Container Mapping verwaltet.
 - Kollisionen werden vor dem Erstellen geprueft:
@@ -142,6 +148,7 @@ Port-Management ist in v1 Pflichtumfang:
 - `Stop`: non-destruktiv.
 - `Delete`: destruktiv, nur mit exakter Workspace-Namensbestaetigung.
 - `Connect`: separater Schritt nach `Start`; oeffnet eine neue lokale VSCode-Instanz.
+- `Connect Shell`: separater Schritt nach `Start`; oeffnet eine neue lokale PowerShell und verbindet per `docker exec` in eine interaktive Container-Shell.
 
 ### 6.3 Operativer Datenfluss (vereinfacht)
 
@@ -164,11 +171,16 @@ Port-Management ist in v1 Pflichtumfang:
 - Neue lokale VSCode-Instanz mit Remote-Ziel starten.
 - Connect-Fehler aendern Containerstatus nicht automatisch.
 
-4. `Stop`
+4. `Connect Shell`
+- Lokalen Shell-Launcher auswaehlen (v1: Windows PowerShell).
+- Neue lokale PowerShell starten und interaktive Shell im Workspace-Container oeffnen.
+- Connect-Fehler aendern Containerstatus nicht automatisch.
+
+5. `Stop`
 - Container stoppen.
 - Status auf `stopped` setzen und Ereignis loggen.
 
-5. `Delete`
+6. `Delete`
 - Exakte Namensbestaetigung pruefen.
 - Container + zugeordnetes Volume loeschen.
 - Metadaten entfernen.
@@ -206,7 +218,7 @@ Navigation (Sidebar links):
 
 - Scrollbare Liste von Workspaces.
 - Pro Eintrag: Name, Beschreibung, Status.
-- Aktionen: `Connect`, `Start`, `Stop`, `Delete`.
+- Aktionen: `Connect`, `Connect Shell`, `Start`, `Stop`, `Delete`.
 - CTA fuer `Create Workspace`.
 
 ### 9.2 MCP Tools-Ansicht
@@ -286,3 +298,4 @@ Slim Acceptance Model: `Feature + E2E + Non-functional`.
 
 Code und Modulgrenzen werden so gestaltet, dass spaetere Erweiterungen (weitere IDEs, weitere Runtimes, weitere Host-Services) ohne grundlegenden Rebuild moeglich sind.  
 Ziel in v1 bleibt trotzdem: pragmatische Lieferung ohne vorzeitige Komplexitaet.
+

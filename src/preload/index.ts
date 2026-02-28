@@ -9,6 +9,7 @@ const appApi: IpcApi = {
     stop: (id) => ipcRenderer.invoke('workspace.stop', id),
     delete: (input) => ipcRenderer.invoke('workspace.delete', input),
     connect: (id) => ipcRenderer.invoke('workspace.connect', id),
+    connectShell: (id) => ipcRenderer.invoke('workspace.connectShell', id),
     portAvailability: (input) => ipcRenderer.invoke('workspace.portAvailability', input)
   },
   settings: {

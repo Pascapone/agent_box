@@ -300,6 +300,12 @@ export function App(): JSX.Element {
     })
   }
 
+  const connectWorkspaceShell = (id: string) => {
+    void runAction(async () => {
+      unwrap(await getApi().workspace.connectShell(id))
+    })
+  }
+
   const openDeleteWorkspace = (id: string) => {
     const workspace = workspaces.find((item) => item.id === id)
     if (!workspace) {
@@ -399,6 +405,7 @@ export function App(): JSX.Element {
             workspaces={workspaces}
             stoppingIds={stoppingIds}
             onConnect={connectWorkspace}
+            onConnectShell={connectWorkspaceShell}
             onStart={startWorkspace}
             onStop={stopWorkspace}
             onDelete={openDeleteWorkspace}

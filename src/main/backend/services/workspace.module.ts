@@ -12,12 +12,17 @@ import type { WorkspaceRepository } from '../repositories/workspace.repository'
 import type { RuntimeAdapterDockerCli } from '../runtime/docker-runtime'
 import type { LoggingModule } from './logging.module'
 import type { VSCodeConnector } from '../adapters/vscode-connector'
+import type { ShellConnector } from '../adapters/shell-connector'
 import type { SettingsRepository } from '../repositories/settings.repository'
 import type { PortPolicyService } from './port-policy.service'
 
 const NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9-_]{1,62}$/
 const PORT_RANGE_MIN = 1
 const PORT_RANGE_MAX = 65535
+const DEFAULT_WORKSPACE_ENV: Record<string, string> = {
+  HOST: '0.0.0.0',
+  HOSTNAME: '0.0.0.0'
+}
 
 export class WorkspaceModule {
   constructor(
@@ -25,6 +30,7 @@ export class WorkspaceModule {
     private readonly runtime: RuntimeAdapterDockerCli,
     private readonly logging: LoggingModule,
     private readonly vscodeConnector: VSCodeConnector,
+    private readonly shellConnector: ShellConnector,
     private readonly settingsRepository: SettingsRepository,
     private readonly portPolicyService: PortPolicyService
   ) {}
@@ -88,7 +94,8 @@ export class WorkspaceModule {
       containerName,
       volumeName,
       baseImage: input.baseImage,
-      ports: requestedPorts
+      ports: requestedPorts,
+      environment: this.mergeWorkspaceEnvironment(input.environment)
     })
 
     const record = this.workspaceRepository.create({
@@ -186,6 +193,17 @@ export class WorkspaceModule {
     return { id, connected: true }
   }
 
+  async connectShell(id: string): Promise<{ id: string; connected: boolean }> {
+    const record = this.requireWorkspace(id)
+    await this.shellConnector.connect({
+      workspaceName: record.name,
+      containerName: record.containerName
+    })
+
+    this.logging.logWorkspace(id, 'info', 'workspace.connectShell', `Workspace ${record.name} shell opened.`)
+    return { id, connected: true }
+  }
+
   private requireWorkspace(id: string) {
     const record = this.workspaceRepository.getById(id)
     if (!record) {
@@ -221,6 +239,17 @@ export class WorkspaceModule {
       containerPort: port.containerPort,
       protocol: port.protocol ?? 'tcp'
     }))
+  }
+
+  private mergeWorkspaceEnvironment(input: Record<string, string> | undefined): Record<string, string> {
+    const merged: Record<string, string> = { ...input }
+    for (const [key, value] of Object.entries(DEFAULT_WORKSPACE_ENV)) {
+      if (!merged[key]) {
+        merged[key] = value
+      }
+    }
+
+    return merged
   }
 
   private validatePorts(ports: WorkspacePortMapping[]): void {

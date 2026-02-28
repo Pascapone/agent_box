@@ -9,6 +9,12 @@ import { Chip } from '../components/ui/Chip'
 
 type WorkspaceStatus = 'running' | 'stopped' | 'error' | 'idle'
 
+interface PortMapping {
+  hostPort: number
+  containerPort: number
+  protocol: 'tcp' | 'udp'
+}
+
 interface Workspace {
   id: string
   name: string
@@ -17,12 +23,14 @@ interface Workspace {
   baseImage: string
   uptime?: string
   mcpTools?: string[]
+  ports?: PortMapping[]
 }
 
 interface WorkspacesPageProps {
   workspaces: Workspace[]
   stoppingIds?: Set<string>
   onConnect: (id: string) => void
+  onConnectShell: (id: string) => void
   onStart: (id: string) => void
   onStop: (id: string) => void
   onDelete: (id: string) => void
@@ -34,6 +42,7 @@ export function WorkspacesPage({
   workspaces,
   stoppingIds = new Set(),
   onConnect,
+  onConnectShell,
   onStart,
   onStop,
   onDelete,
@@ -55,6 +64,14 @@ export function WorkspacesPage({
               onClick={() => onConnect(workspace.id)}
             >
               Connect
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="terminal"
+              onClick={() => onConnectShell(workspace.id)}
+            >
+              Connect Shell
             </Button>
             <Button
               variant="secondary"
@@ -161,6 +178,29 @@ export function WorkspacesPage({
           ))}
         </div>
       ),
+    },
+    {
+      key: 'ports' as const,
+      header: 'PORTS',
+      width: '140px',
+      render: (value: unknown) => {
+        const ports = value as PortMapping[] | undefined
+        if (!ports || ports.length === 0) {
+          return <span className="text-slate-500">--</span>
+        }
+        return (
+          <div className="flex flex-wrap gap-1">
+            {ports.map((port, idx) => (
+              <span
+                key={idx}
+                className="font-mono text-xs bg-slate-700/50 px-1.5 py-0.5 rounded text-slate-300"
+              >
+                {port.hostPort}:{port.containerPort}/{port.protocol}
+              </span>
+            ))}
+          </div>
+        )
+      },
     },
     {
       key: 'actions' as const,
