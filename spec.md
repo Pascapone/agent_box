@@ -186,6 +186,13 @@ Port-Management ist in v1 Pflichtumfang:
 - Metadaten entfernen.
 - Teilfehler transparent ausweisen und loggen.
 
+### 6.4 Tray-First Verhalten (Windows)
+
+- Das Schliessen des Hauptfensters (`X`) beendet die App nicht; das Fenster wird verborgen und die App laeuft im Tray weiter.
+- Beim ersten Schliessen pro Sitzung zeigt die App einen einmaligen Tray-Hinweis.
+- Tray-Doppelklick und `Hauptfenster oeffnen` erzeugen das Hauptfenster im aktuellen Desktop-Kontext.
+- Fuer dieses Restore-Verhalten darf ein bereits offenes Hauptfenster neu erstellt werden; nicht gespeicherte lokale UI-Zwischenzustaende koennen dabei verloren gehen.
+
 ## 7. VSCode Server Konzept (Phase 2)
 
 - VSCode Server wird nicht in jedes Basis-Image installiert.
@@ -220,6 +227,13 @@ Navigation (Sidebar links):
 - Pro Eintrag: Name, Beschreibung, Status.
 - Aktionen: `Connect`, `Connect Shell`, `Start`, `Stop`, `Delete`.
 - CTA fuer `Create Workspace`.
+
+### Tray-Menue (Windows)
+
+- Ein Tray-Menue bietet Schnellaktionen fuer bis zu 10 Workspaces.
+- Sortierung: laufende Workspaces zuerst, danach alphabetisch.
+- Pro Workspace sind `Connect`, `Connect Shell`, `Start`, `Stop` verfuegbar (statusabhaengig aktiviert/deaktiviert).
+- `App beenden` bietet bei laufenden Workspaces den Entscheidungsdialog: `Stoppen + Beenden`, `Ohne Stoppen Beenden`, `Abbrechen`.
 
 ### 9.2 MCP Tools-Ansicht
 

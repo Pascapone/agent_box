@@ -36,6 +36,11 @@ import {
 } from '../utils/validators'
 import { PortPolicyService } from '../services/port-policy.service'
 
+export interface BackendContext {
+  workspaceModule: WorkspaceModule
+  loggingModule: LoggingModule
+}
+
 function validatePortMapping(input: unknown): WorkspacePortMapping {
   const object = ensureObject(input, 'workspace port mapping must be an object.')
   const protocolRaw = object.protocol === undefined ? 'tcp' : ensureString(object.protocol, 'protocol')
@@ -146,7 +151,7 @@ function validateMcpUpdate(input: unknown): McpToolUpdateInput {
   }
 }
 
-export function registerBackendIpc(): void {
+export function registerBackendIpc(): BackendContext {
   const dbPath = join(app.getPath('userData'), 'agent-in-a-box.sqlite')
   const database = createDatabase(dbPath)
   runMigrations(database)
@@ -207,5 +212,8 @@ export function registerBackendIpc(): void {
     return mcpModule.deleteSecret(ensureString(input.key, 'key'))
   })
   dispatcher.register('secret.getRef', async (payload) => mcpModule.getSecretRef(ensureString(payload, 'key')))
-
+  return {
+    workspaceModule,
+    loggingModule: logging
+  }
 }

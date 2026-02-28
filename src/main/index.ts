@@ -1,9 +1,14 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, dialog, shell } from 'electron'
 import { join } from 'node:path'
 import { registerBackendIpc } from './backend/ipc/register-ipc'
+import { TrayManager } from './tray/tray-manager'
 
-function createWindow(): void {
-  const mainWindow = new BrowserWindow({
+let mainWindow: BrowserWindow | null = null
+let trayManager: TrayManager | null = null
+let isQuitting = false
+
+function createWindow(): BrowserWindow {
+  const window = new BrowserWindow({
     width: 1360,
     height: 860,
     minWidth: 1024,
@@ -19,12 +24,12 @@ function createWindow(): void {
     }
   })
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  window.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
     return { action: 'deny' }
   })
 
-  mainWindow.webContents.on('will-navigate', (event, url) => {
+  window.webContents.on('will-navigate', (event, url) => {
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl && url.startsWith(rendererUrl)) {
       return
@@ -33,27 +38,99 @@ function createWindow(): void {
     event.preventDefault()
   })
 
+  window.on('close', (event) => {
+    if (isQuitting) {
+      return
+    }
+
+    if (!trayManager) {
+      return
+    }
+
+    event.preventDefault()
+    trayManager?.showFirstCloseHint()
+    window.hide()
+  })
+
+  window.on('closed', () => {
+    mainWindow = null
+  })
+
   if (process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
-    return
+    void window.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void window.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
-  void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  return window
 }
 
-app.whenReady().then(() => {
-  registerBackendIpc()
-  createWindow()
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createWindow()
+  }
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow()
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore()
+  }
+  if (!mainWindow.isVisible()) {
+    mainWindow.show()
+  }
+  mainWindow.focus()
+}
+
+function openMainWindowFromTray(): void {
+  // On Windows virtual desktops, focusing an existing window can switch to another desktop.
+  // Recreate the window so it opens on the desktop where the tray interaction happened.
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.destroy()
+    mainWindow = null
+  }
+
+  mainWindow = createWindow()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function quitApplication(): void {
+  isQuitting = true
+  app.quit()
+}
+
+const hasSingleInstanceLock = app.requestSingleInstanceLock()
+if (!hasSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    showMainWindow()
+  })
+
+  app.whenReady().then(() => {
+    try {
+      const backend = registerBackendIpc()
+      trayManager = new TrayManager({
+        workspaceModule: backend.workspaceModule,
+        loggingModule: backend.loggingModule,
+        openMainWindowFromTray,
+        quitApplication
+      })
+      mainWindow = createWindow()
+
+      app.on('activate', () => {
+        showMainWindow()
+      })
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error)
+      dialog.showErrorBox('Startup failed', `Main process initialization failed.\n${detail}`)
+      app.quit()
     }
   })
-})
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
-})
+  app.on('before-quit', () => {
+    isQuitting = true
+    trayManager?.destroy()
+  })
+
+  // Keep process alive when all windows are closed so tray-first mode can continue running.
+  app.on('window-all-closed', () => {})
+}
