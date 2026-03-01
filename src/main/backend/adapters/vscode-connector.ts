@@ -14,7 +14,8 @@ export class VSCodeConnector {
       process.env.VSCODE_PATH,
       'C:\\Program Files\\Microsoft VS Code\\Code.exe',
       'C:\\Program Files (x86)\\Microsoft VS Code\\Code.exe',
-      join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe')
+      join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe'),
+      join(process.env.APPDATA ?? '', 'Local', 'Programs', 'Microsoft VS Code', 'Code.exe')
     ].filter((item): item is string => Boolean(item))
 
     for (const path of candidates) {

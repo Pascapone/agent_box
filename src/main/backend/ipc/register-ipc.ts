@@ -1,6 +1,8 @@
 import { app } from 'electron'
 import { join } from 'node:path'
 import type {
+  IpcResult,
+  SaveLayoutPresetInput,
   McpToolCreateInput,
   McpToolUpdateInput,
   SettingsUpdateInput,
@@ -25,6 +27,8 @@ import { SettingsModule } from '../services/settings.module'
 import { WorkspaceModule } from '../services/workspace.module'
 import { MCPModule } from '../services/mcp.module'
 import { SecretStore } from '../adapters/secret-store'
+import { WindowManager } from '../adapters/window-manager'
+import { LayoutModule } from '../services/layout.module'
 import {
   ensureBoolean,
   ensureNumber,
@@ -151,6 +155,48 @@ function validateMcpUpdate(input: unknown): McpToolUpdateInput {
   }
 }
 
+function validateLayoutWorkspacePayload(input: unknown): { workspaceId: string } {
+  const object = ensureObject(input, 'layout payload must be an object.')
+  return {
+    workspaceId: ensureString(object.workspaceId, 'workspaceId')
+  }
+}
+
+function validateLayoutPresetPayload(input: unknown): { workspaceId: string; presetId: string } {
+  const object = ensureObject(input, 'layout preset payload must be an object.')
+  return {
+    workspaceId: ensureString(object.workspaceId, 'workspaceId'),
+    presetId: ensureString(object.presetId, 'presetId')
+  }
+}
+
+function validateLayoutPresetSavePayload(input: unknown): { workspaceId: string; input: SaveLayoutPresetInput } {
+  const object = ensureObject(input, 'layout preset save payload must be an object.')
+  const rawInput = ensureObject(object.input, 'layout preset save input must be an object.')
+  return {
+    workspaceId: ensureString(object.workspaceId, 'workspaceId'),
+    input: {
+      presetId: ensureOptionalString(rawInput.presetId, 'presetId'),
+      name: ensureString(rawInput.name, 'name'),
+      selectedRuntimeIds: ensureStringArray(rawInput.selectedRuntimeIds, 'selectedRuntimeIds')
+    }
+  }
+}
+
+async function unwrapModuleResult<T>(resultPromise: Promise<IpcResult<T>>): Promise<T> {
+  const result = await resultPromise
+  if (result.ok) {
+    return result.data
+  }
+
+  throw new AppError({
+    category: result.error.category,
+    userMessage: result.error.userMessage,
+    technicalDetail: result.error.technicalDetail,
+    context: result.error.context
+  })
+}
+
 export function registerBackendIpc(): BackendContext {
   const dbPath = join(app.getPath('userData'), 'agent-in-a-box.sqlite')
   const database = createDatabase(dbPath)
@@ -177,6 +223,8 @@ export function registerBackendIpc(): BackendContext {
     portPolicyService
   )
   const mcpModule = new MCPModule(mcpRepository, new SecretStore(), runtime, logging)
+  const windowManager = new WindowManager()
+  const layoutModule = new LayoutModule(workspaceRepository, windowManager, workspaceModule, logging)
 
   logging.runRetention(30)
 
@@ -212,6 +260,40 @@ export function registerBackendIpc(): BackendContext {
     return mcpModule.deleteSecret(ensureString(input.key, 'key'))
   })
   dispatcher.register('secret.getRef', async (payload) => mcpModule.getSecretRef(ensureString(payload, 'key')))
+  dispatcher.register('debug.backendInfo', async () => ({
+    pid: process.pid,
+    version: app.getVersion(),
+    execPath: process.execPath,
+    appPath: app.getAppPath(),
+    userDataPath: app.getPath('userData'),
+    platform: process.platform
+  }))
+
+  dispatcher.register('layout.inventory', async (payload) => {
+    const { workspaceId } = validateLayoutWorkspacePayload(payload)
+    return unwrapModuleResult(layoutModule.inventory(workspaceId))
+  })
+  dispatcher.register('layout.debug.rawWindows', async (payload) => {
+    const { workspaceId } = validateLayoutWorkspacePayload(payload)
+    return unwrapModuleResult(layoutModule.debugRawWindows(workspaceId))
+  })
+  dispatcher.register('layout.preset.list', async (payload) => {
+    const { workspaceId } = validateLayoutWorkspacePayload(payload)
+    return unwrapModuleResult(layoutModule.listPresets(workspaceId))
+  })
+  dispatcher.register('layout.preset.save', async (payload) => {
+    const parsed = validateLayoutPresetSavePayload(payload)
+    return unwrapModuleResult(layoutModule.savePreset(parsed.workspaceId, parsed.input))
+  })
+  dispatcher.register('layout.preset.delete', async (payload) => {
+    const { workspaceId, presetId } = validateLayoutPresetPayload(payload)
+    return unwrapModuleResult(layoutModule.deletePreset(workspaceId, presetId))
+  })
+  dispatcher.register('layout.preset.load', async (payload) => {
+    const { workspaceId, presetId } = validateLayoutPresetPayload(payload)
+    return unwrapModuleResult(layoutModule.loadPreset(workspaceId, presetId))
+  })
+
   return {
     workspaceModule,
     loggingModule: logging

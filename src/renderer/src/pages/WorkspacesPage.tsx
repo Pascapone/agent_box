@@ -24,6 +24,7 @@ interface Workspace {
   uptime?: string
   mcpTools?: string[]
   ports?: PortMapping[]
+  layoutPresets?: unknown[]
 }
 
 interface WorkspacesPageProps {
@@ -35,6 +36,7 @@ interface WorkspacesPageProps {
   onStop: (id: string) => void
   onDelete: (id: string) => void
   onCreate: () => void
+  onManageLayout: (id: string) => void
   onRefresh: () => void
 }
 
@@ -47,6 +49,7 @@ export function WorkspacesPage({
   onStop,
   onDelete,
   onCreate,
+  onManageLayout,
   onRefresh,
 }: WorkspacesPageProps): JSX.Element {
   const runningCount = workspaces.filter((w) => w.status === 'running').length
@@ -83,18 +86,37 @@ export function WorkspacesPage({
             >
               Stop
             </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="dashboard_customize"
+              onClick={() => onManageLayout(workspace.id)}
+            >
+              Manage Layout
+            </Button>
           </>
         )
       case 'stopped':
+      case 'idle':
         return (
-          <Button
-            variant="primary"
-            size="sm"
-            icon="play_arrow"
-            onClick={() => onStart(workspace.id)}
-          >
-            Start
-          </Button>
+          <>
+            <Button
+              variant="primary"
+              size="sm"
+              icon="play_arrow"
+              onClick={() => onStart(workspace.id)}
+            >
+              {workspace.status === 'stopped' ? 'Start' : 'Wake'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="dashboard_customize"
+              onClick={() => onManageLayout(workspace.id)}
+            >
+              Manage Layout
+            </Button>
+          </>
         )
       case 'error':
         return (
@@ -105,17 +127,6 @@ export function WorkspacesPage({
             onClick={() => onStart(workspace.id)}
           >
             Diagnose
-          </Button>
-        )
-      case 'idle':
-        return (
-          <Button
-            variant="primary"
-            size="sm"
-            icon="play_arrow"
-            onClick={() => onStart(workspace.id)}
-          >
-            Wake
           </Button>
         )
       default:

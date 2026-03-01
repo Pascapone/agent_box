@@ -34,6 +34,105 @@ export interface WorkspacePortAvailability {
   conflictingWorkspaceId?: string
 }
 
+export interface WindowBounds {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+export type WindowKind = 'vscode' | 'shell'
+
+export interface LayoutSlot {
+  slotId: string
+  kind: WindowKind
+  bounds: WindowBounds
+  captureMeta?: {
+    titleSnapshot?: string
+    capturedAt?: string
+  }
+}
+
+export interface LayoutPreset {
+  id: string
+  name: string
+  slots: LayoutSlot[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface LayoutPresetSummary {
+  id: string
+  name: string
+  slotCount: number
+  updatedAt: string
+}
+
+export interface WindowInventoryEntry {
+  runtimeId: string
+  kind: WindowKind
+  pid?: number
+  hwnd?: string
+  title?: string
+  bounds: WindowBounds
+}
+
+export interface RawWindowDebugEntry {
+  hwnd: string
+  pid: number
+  processName: string
+  title: string
+  bounds: WindowBounds
+  isVisible: boolean
+  titleLength: number
+  hasBounds: boolean
+  matchedKind: WindowKind | null
+  matchReason: string
+}
+
+export interface RawWindowDebugDiagnostic {
+  count: number
+  strategy: string
+  sessionId?: number
+  languageMode?: string
+  openInputDesktopError?: number
+}
+
+export interface RawWindowDebugSnapshot {
+  entries: RawWindowDebugEntry[]
+  diagnostic: RawWindowDebugDiagnostic
+}
+
+export interface BackendDebugInfo {
+  pid: number
+  version: string
+  execPath: string
+  appPath: string
+  userDataPath: string
+  platform: string
+}
+
+export interface SaveLayoutPresetInput {
+  presetId?: string
+  name: string
+  selectedRuntimeIds: string[]
+}
+
+export interface LayoutLoadResult {
+  presetId: string
+  slotResults: Array<{
+    slotId: string
+    kind: WindowKind
+    status: 'mapped' | 'spawned' | 'failed'
+    runtimeId?: string
+    reason?: string
+  }>
+  startedCounts: {
+    vscode: number
+    shell: number
+  }
+}
+
 export interface Workspace {
   id: string
   name: string
@@ -43,6 +142,7 @@ export interface Workspace {
   uptime?: string
   mcpTools?: string[]
   ports?: WorkspacePortMapping[]
+  layoutPresets?: LayoutPresetSummary[]
 }
 
 export interface WorkspaceCreateInput {
@@ -145,6 +245,13 @@ export type IpcChannel =
   | 'secret.set'
   | 'secret.delete'
   | 'secret.getRef'
+  | 'debug.backendInfo'
+  | 'layout.inventory'
+  | 'layout.debug.rawWindows'
+  | 'layout.preset.list'
+  | 'layout.preset.save'
+  | 'layout.preset.delete'
+  | 'layout.preset.load'
 
 export interface IpcApi {
   workspace: {
@@ -175,5 +282,16 @@ export interface IpcApi {
     set: (input: SecretSetInput) => Promise<IpcResult<SecretRef>>
     delete: (input: SecretDeleteInput) => Promise<IpcResult<{ key: string }>>
     getRef: (key: string) => Promise<IpcResult<SecretRef>>
+  }
+  debug: {
+    backendInfo: () => Promise<IpcResult<BackendDebugInfo>>
+  }
+  layout: {
+    inventory: (workspaceId: string) => Promise<IpcResult<WindowInventoryEntry[]>>
+    debugRawWindows: (workspaceId: string) => Promise<IpcResult<RawWindowDebugSnapshot>>
+    listPresets: (workspaceId: string) => Promise<IpcResult<LayoutPresetSummary[]>>
+    savePreset: (workspaceId: string, input: SaveLayoutPresetInput) => Promise<IpcResult<LayoutPreset>>
+    deletePreset: (workspaceId: string, presetId: string) => Promise<IpcResult<{ presetId: string }>>
+    loadPreset: (workspaceId: string, presetId: string) => Promise<IpcResult<LayoutLoadResult>>
   }
 }

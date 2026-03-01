@@ -16,8 +16,10 @@ tags:
 parents: []
 children:
   - tray-first
+  - window-layout-management
 depends_on: []
-used_by: []
+used_by:
+  - window-layout-management
 index: specs/index.md
 ---
 
@@ -50,6 +52,7 @@ Agent in a Box ist eine lokale Desktop-App fuer Entwickler, die isolierte Coding
 | Connect Shell | Interaktive Shell-Verbindung zu einem Workspace-Container |
 | MCP | Model Context Protocol - Tool-Integration fuer AI-Assistenten |
 | Secret Store | Windows Credential Manager / DPAPI fuer sichere Secret-Speicherung |
+| idle | Workspace erstellt aber nie gestartet, oder nach Clean-Stop |
 
 ## 5. Anforderungen
 
@@ -103,10 +106,10 @@ Default-Verhalten:
 ### R7 - Statusmodell
 
 Zustaende:
-- `stopped`
-- `running`
-- `error`
-- `idle`
+- `stopped`: Container existiert aber laeuft nicht
+- `running`: Container laeuft aktiv
+- `error`: Letzte Operation schlug fehl oder Container abgestuerzt
+- `idle`: Initialzustand nach Erstellung oder nach sauberem Herunterfahren
 
 ### R8 - Kernaktionen
 
@@ -175,17 +178,15 @@ Leitlinien:
 - Fehlende Images werden automatisch nachgeladen
 - Ungueltige Referenzen liefern handlungsorientierte Fehlermeldung
 
-### R16 - VSCode Server (Phase 2)
+### R16 - VSCode Remote Verbindung
 
-- Zentraler persistenter Docker-Volume-Ansatz
-- App laedt VSCode-Server-Binaerdateien hostseitig
-- Workspace-Container mounten zentrales Volume
-
-### R17 - MCP und Security (Phase 3)
+- VSCode Remote-Verbindung erfolgt via `attached-container` Strategie
+- Keine manuelle Server-Installation im Volume erforderlich
+- App oeffnet VSCode-Instanz mit vorkonfigurierter Remote-URI
 
 - Secret-basierte MCP-Tools laufen nicht direkt im Workspace
-- Separater lokaler MCP-Wrapper-Container
-- Secrets in Windows Credential Manager / DPAPI
+- Separater lokaler MCP-Wrapper-Container (v1 implementiert)
+- Secrets persistent in Windows Credential Manager / verschluesseltem Store
 - Workspaces erhalten nur secret-freie MCP-Konfigurationen
 
 ### R18 - UI-Struktur
@@ -216,16 +217,16 @@ Settings-Ansicht:
 - AC4: Logs nachvollziehbar
 - AC5: Type-Checks fehlerfrei
 
-### Phase 2
+### Phase 2 (VSCode Integration)
 
-- AC6: Zentraler VSCode-Server-Volume-Mechanismus
+- AC6: VSCode Remote-Verbindung via `attached-container` funktioniert stabil
 - AC7: Start -> Connect oeffnet neue VSCode-Instanz und verbindet erfolgreich
 - AC8: Connect-Fehler beeinflussen Containerstatus nicht
 - AC9: Type-Checks fehlerfrei
 
-### Phase 3
+### Phase 3 (MCP & Security)
 
-- AC10: MCP-Wrapper-Container + SecretStore-Integration
+- AC10: MCP-Wrapper-Container + SecretStore-Integration aktiv
 - AC11: Secret-basiertes MCP-Tool konfigurieren und ueber Wrapper nutzen
 - AC12: Keine Secret-Leaks in Workspace oder Logs
 - AC13: Type-Checks fehlerfrei
@@ -266,6 +267,7 @@ interface Workspace {
 
 ### 8.2 Statusuebergaenge
 
+- `idle` --(Start)--> `running`
 - `stopped` --(Start)--> `running`
 - `running` --(Stop)--> `stopped`
 - Jeder Status --(Fehler)--> `error`
@@ -288,5 +290,5 @@ interface Workspace {
 
 ## 11. Offene Punkte
 
-- VSCode Server-Volume-Mechanismus fuer Phase 2 finalisieren
-- MCP-Wrapper-Architektur fuer Phase 3 validieren
+- MCP-Wrapper-Architektur verfeinern
+- Performance-Optimierung der Docker-Statusabfragen

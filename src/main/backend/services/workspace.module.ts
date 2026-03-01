@@ -33,10 +33,11 @@ export class WorkspaceModule {
     private readonly shellConnector: ShellConnector,
     private readonly settingsRepository: SettingsRepository,
     private readonly portPolicyService: PortPolicyService
-  ) {}
+  ) { }
 
   async list(): Promise<Workspace[]> {
     const records = this.workspaceRepository.list()
+    const presetsByWorkspaceId = this.workspaceRepository.listLayoutPresetsByWorkspaceIds(records.map((record) => record.id))
     return records.map((record) => ({
       id: record.id,
       name: record.name,
@@ -49,6 +50,12 @@ export class WorkspaceModule {
         hostPort: port.hostPort,
         containerPort: port.containerPort,
         protocol: port.protocol
+      })),
+      layoutPresets: (presetsByWorkspaceId.get(record.id) ?? []).map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        slotCount: this.safeSlotCount(preset.slotsJson),
+        updatedAt: preset.updatedAt
       }))
     }))
   }
@@ -229,7 +236,25 @@ export class WorkspaceModule {
         hostPort: port.hostPort,
         containerPort: port.containerPort,
         protocol: port.protocol
+      })),
+      layoutPresets: this.workspaceRepository.listLayoutPresets(record.id).map((preset) => ({
+        id: preset.id,
+        name: preset.name,
+        slotCount: this.safeSlotCount(preset.slotsJson),
+        updatedAt: preset.updatedAt
       }))
+    }
+  }
+
+  private safeSlotCount(slotsJson: string): number {
+    try {
+      const parsed = JSON.parse(slotsJson)
+      if (!Array.isArray(parsed)) {
+        return 0
+      }
+      return parsed.length
+    } catch {
+      return 0
     }
   }
 

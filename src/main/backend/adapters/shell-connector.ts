@@ -38,7 +38,7 @@ class WindowsPowerShellLauncher implements ShellLauncherStrategy {
 }
 
 class UnsupportedShellLauncher implements ShellLauncherStrategy {
-  constructor(private readonly platform: string) {}
+  constructor(private readonly platform: string) { }
 
   launch(_command: string): Promise<void> {
     return Promise.reject(new Error(`Shell launcher is not implemented for platform "${this.platform}".`))
@@ -54,10 +54,10 @@ function createDefaultShellLauncher(): ShellLauncherStrategy {
 }
 
 export class ShellConnector {
-  constructor(private readonly launcher: ShellLauncherStrategy = createDefaultShellLauncher()) {}
+  constructor(private readonly launcher: ShellLauncherStrategy = createDefaultShellLauncher()) { }
 
   async connect(target: ShellConnectTarget): Promise<void> {
-    const dockerCommand = this.buildDockerShellCommand(target.containerName)
+    const dockerCommand = this.buildDockerShellCommand(target)
 
     await this.launcher.launch(dockerCommand).catch((error: unknown) => {
       const detail = error instanceof Error ? error.message : String(error)
@@ -69,7 +69,7 @@ export class ShellConnector {
     })
   }
 
-  private buildDockerShellCommand(containerName: string): string {
-    return `& docker exec -it ${containerName} sh -lc 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'`
+  private buildDockerShellCommand(target: ShellConnectTarget): string {
+    return `$host.ui.RawUI.WindowTitle = 'Workspace: ${target.workspaceName}'; & docker exec -it ${target.containerName} sh -lc 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'`
   }
 }

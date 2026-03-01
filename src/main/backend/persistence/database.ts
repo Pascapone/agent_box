@@ -78,6 +78,27 @@ CREATE TABLE IF NOT EXISTS workspace_ports (
   UNIQUE (host_port, protocol)
 );
 `
+  },
+  {
+    id: '0003_workspace_layout.sql',
+    sql: `
+ALTER TABLE workspaces ADD COLUMN layout_preset_json TEXT;
+`
+  },
+  {
+    id: '0004_layout_presets.sql',
+    sql: `
+CREATE TABLE IF NOT EXISTS layout_presets (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  slots_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
+  UNIQUE (workspace_id, name)
+);
+`
   }
 ]
 

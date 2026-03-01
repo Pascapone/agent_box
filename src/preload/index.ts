@@ -30,11 +30,22 @@ const appApi: IpcApi = {
     set: (input) => ipcRenderer.invoke('secret.set', input),
     delete: (input) => ipcRenderer.invoke('secret.delete', input),
     getRef: (key) => ipcRenderer.invoke('secret.getRef', key)
+  },
+  debug: {
+    backendInfo: () => ipcRenderer.invoke('debug.backendInfo')
+  },
+  layout: {
+    inventory: (workspaceId) => ipcRenderer.invoke('layout.inventory', { workspaceId }),
+    debugRawWindows: (workspaceId) => ipcRenderer.invoke('layout.debug.rawWindows', { workspaceId }),
+    listPresets: (workspaceId) => ipcRenderer.invoke('layout.preset.list', { workspaceId }),
+    savePreset: (workspaceId, input) => ipcRenderer.invoke('layout.preset.save', { workspaceId, input }),
+    deletePreset: (workspaceId, presetId) => ipcRenderer.invoke('layout.preset.delete', { workspaceId, presetId }),
+    loadPreset: (workspaceId, presetId) => ipcRenderer.invoke('layout.preset.load', { workspaceId, presetId })
   }
 }
 
 if (process.contextIsolated) {
   contextBridge.exposeInMainWorld('appApi', appApi)
 } else {
-  ;(window as unknown as { appApi: IpcApi }).appApi = appApi
+  ; (window as unknown as { appApi: IpcApi }).appApi = appApi
 }

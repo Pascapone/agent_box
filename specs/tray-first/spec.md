@@ -14,7 +14,8 @@ tags:
   - ux
   - virtual-desktop
   - icon
-parents: []
+parents:
+  - core-product-spec
 children: []
 depends_on: []
 used_by: []

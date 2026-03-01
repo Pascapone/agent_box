@@ -2,9 +2,11 @@ import { app, BrowserWindow, dialog, shell } from 'electron'
 import { join } from 'node:path'
 import { registerBackendIpc } from './backend/ipc/register-ipc'
 import { TrayManager } from './tray/tray-manager'
+import type { LoggingModule } from './backend/services/logging.module'
 
 let mainWindow: BrowserWindow | null = null
 let trayManager: TrayManager | null = null
+let loggingModule: LoggingModule | null = null
 let isQuitting = false
 
 function createWindow(): BrowserWindow {
@@ -38,6 +40,47 @@ function createWindow(): BrowserWindow {
     event.preventDefault()
   })
 
+  window.webContents.on('before-input-event', (_event, input) => {
+    const key = input.key.toLowerCase()
+    const openWithCtrlShift = input.control && input.shift && key === 'i'
+    const openWithF12 = key === 'f12'
+    if (!openWithCtrlShift && !openWithF12) {
+      return
+    }
+
+    if (window.webContents.isDevToolsOpened()) {
+      window.webContents.closeDevTools()
+      return
+    }
+    window.webContents.openDevTools({ mode: 'detach' })
+  })
+
+  window.webContents.on('render-process-gone', (_event, details) => {
+    loggingModule?.logApp('error', 'electron.render-process-gone', 'Renderer process exited unexpectedly.', {
+      reason: details.reason,
+      exitCode: details.exitCode
+    })
+  })
+
+  window.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    loggingModule?.logApp('error', 'electron.did-fail-load', 'Renderer failed to load.', {
+      errorCode,
+      errorDescription,
+      validatedURL,
+      isMainFrame
+    })
+  })
+
+  window.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      loggingModule?.logApp('warn', 'renderer.console', message, {
+        line,
+        sourceId,
+        level
+      })
+    }
+  })
+
   window.on('close', (event) => {
     if (isQuitting) {
       return
@@ -58,6 +101,7 @@ function createWindow(): BrowserWindow {
 
   if (process.env.ELECTRON_RENDERER_URL) {
     void window.loadURL(process.env.ELECTRON_RENDERER_URL)
+    window.webContents.openDevTools({ mode: 'detach' })
   } else {
     void window.loadFile(join(__dirname, '../renderer/index.html'))
   }
@@ -108,6 +152,7 @@ if (!hasSingleInstanceLock) {
   app.whenReady().then(() => {
     try {
       const backend = registerBackendIpc()
+      loggingModule = backend.loggingModule
       trayManager = new TrayManager({
         workspaceModule: backend.workspaceModule,
         loggingModule: backend.loggingModule,

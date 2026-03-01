@@ -19,9 +19,19 @@ export interface WorkspaceRecord {
   volumeName: string
   mcpTools: string[]
   ports: WorkspacePortRecord[]
+  layoutPresetLegacy: string | null
   createdAt: string
   updatedAt: string
   lastStartedAt: string | null
+}
+
+export interface LayoutPresetRecord {
+  id: string
+  workspaceId: string
+  name: string
+  slotsJson: string
+  createdAt: string
+  updatedAt: string
 }
 
 export interface McpToolRecord {

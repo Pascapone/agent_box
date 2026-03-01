@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import type { WorkspacePortMapping, WorkspacePortProtocol } from '../../../shared/contracts'
-import type { WorkspacePortRecord, WorkspaceRecord } from './types'
+import type { LayoutPresetRecord, WorkspacePortRecord, WorkspaceRecord } from './types'
 
 interface WorkspaceInsert {
   id: string
@@ -13,10 +13,17 @@ interface WorkspaceInsert {
   volumeName: string
   mcpTools?: string[]
   ports?: WorkspacePortMapping[]
+  layoutPreset?: string
+}
+
+interface LayoutPresetUpsertInput {
+  presetId?: string
+  name: string
+  slotsJson: string
 }
 
 export class WorkspaceRepository {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: DatabaseSync) { }
 
   list(): WorkspaceRecord[] {
     const rows = this.db.prepare('SELECT * FROM workspaces ORDER BY created_at DESC').all() as Record<string, unknown>[]
@@ -69,8 +76,8 @@ export class WorkspaceRepository {
     const now = new Date().toISOString()
     const insertWorkspace = this.db.prepare(
       `INSERT INTO workspaces
-      (id, name, description, base_image, status, container_name, volume_name, mcp_tools_json, created_at, updated_at, last_started_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+      (id, name, description, base_image, status, container_name, volume_name, mcp_tools_json, layout_preset_json, created_at, updated_at, last_started_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
     )
     const insertPort = this.db.prepare(
       `INSERT INTO workspace_ports
@@ -89,6 +96,7 @@ export class WorkspaceRepository {
         input.containerName,
         input.volumeName,
         JSON.stringify(input.mcpTools ?? []),
+        input.layoutPreset ?? null,
         now,
         now
       )
@@ -113,6 +121,103 @@ export class WorkspaceRepository {
       .run(status, now, status, now, id)
 
     return this.getById(id) as WorkspaceRecord
+  }
+
+  upsertLayoutPreset(workspaceId: string, input: LayoutPresetUpsertInput): LayoutPresetRecord {
+    const now = new Date().toISOString()
+    const trimmedName = input.name.trim()
+
+    if (input.presetId) {
+      this.db
+        .prepare(
+          `UPDATE layout_presets
+           SET name = ?, slots_json = ?, updated_at = ?
+           WHERE id = ? AND workspace_id = ?`
+        )
+        .run(trimmedName, input.slotsJson, now, input.presetId, workspaceId)
+
+      const updated = this.getLayoutPreset(workspaceId, input.presetId)
+      if (updated) {
+        return updated
+      }
+    }
+
+    const presetId = randomUUID()
+    this.db
+      .prepare(
+        `INSERT INTO layout_presets (id, workspace_id, name, slots_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(presetId, workspaceId, trimmedName, input.slotsJson, now, now)
+
+    return this.getLayoutPreset(workspaceId, presetId) as LayoutPresetRecord
+  }
+
+  listLayoutPresets(workspaceId: string): LayoutPresetRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, workspace_id, name, slots_json, created_at, updated_at
+         FROM layout_presets
+         WHERE workspace_id = ?
+         ORDER BY updated_at DESC, name ASC`
+      )
+      .all(workspaceId) as Record<string, unknown>[]
+
+    return rows.map((row) => this.mapLayoutPreset(row))
+  }
+
+  listLayoutPresetsByWorkspaceIds(workspaceIds: string[]): Map<string, LayoutPresetRecord[]> {
+    if (workspaceIds.length === 0) {
+      return new Map()
+    }
+
+    const placeholders = workspaceIds.map(() => '?').join(',')
+    const rows = this.db
+      .prepare(
+        `SELECT id, workspace_id, name, slots_json, created_at, updated_at
+         FROM layout_presets
+         WHERE workspace_id IN (${placeholders})
+         ORDER BY workspace_id, updated_at DESC, name ASC`
+      )
+      .all(...workspaceIds) as Record<string, unknown>[]
+
+    const grouped = new Map<string, LayoutPresetRecord[]>()
+    for (const row of rows) {
+      const preset = this.mapLayoutPreset(row)
+      const existing = grouped.get(preset.workspaceId) ?? []
+      existing.push(preset)
+      grouped.set(preset.workspaceId, existing)
+    }
+
+    return grouped
+  }
+
+  getLayoutPreset(workspaceId: string, presetId: string): LayoutPresetRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, workspace_id, name, slots_json, created_at, updated_at
+         FROM layout_presets
+         WHERE workspace_id = ? AND id = ?`
+      )
+      .get(workspaceId, presetId) as Record<string, unknown> | undefined
+
+    if (!row) {
+      return null
+    }
+
+    return this.mapLayoutPreset(row)
+  }
+
+  deleteLayoutPreset(workspaceId: string, presetId: string): boolean {
+    const result = this.db
+      .prepare('DELETE FROM layout_presets WHERE workspace_id = ? AND id = ?')
+      .run(workspaceId, presetId)
+
+    return Number(result.changes ?? 0) > 0
+  }
+
+  clearLegacyLayout(workspaceId: string): void {
+    this.db.prepare('UPDATE workspaces SET layout_preset_json = NULL WHERE id = ?').run(workspaceId)
   }
 
   remove(id: string): void {
@@ -162,6 +267,17 @@ export class WorkspaceRepository {
     }
   }
 
+  private mapLayoutPreset(row: Record<string, unknown>): LayoutPresetRecord {
+    return {
+      id: String(row.id),
+      workspaceId: String(row.workspace_id),
+      name: String(row.name),
+      slotsJson: String(row.slots_json),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at)
+    }
+  }
+
   private map(row: Record<string, unknown>, ports: WorkspacePortRecord[]): WorkspaceRecord {
     return {
       id: String(row.id),
@@ -173,6 +289,7 @@ export class WorkspaceRepository {
       volumeName: String(row.volume_name),
       mcpTools: JSON.parse(String(row.mcp_tools_json ?? '[]')) as string[],
       ports,
+      layoutPresetLegacy: row.layout_preset_json ? String(row.layout_preset_json) : null,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
       lastStartedAt: row.last_started_at ? String(row.last_started_at) : null

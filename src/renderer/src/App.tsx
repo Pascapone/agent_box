@@ -3,8 +3,15 @@ import type { JSX } from 'react'
 import type {
   IpcApi,
   IpcResult,
+  BackendDebugInfo,
+  LayoutLoadResult,
+  LayoutPresetSummary,
   McpTool,
+  RawWindowDebugEntry,
+  RawWindowDebugDiagnostic,
+  RawWindowDebugSnapshot,
   Settings,
+  WindowInventoryEntry,
   Workspace,
   WorkspacePortAvailability,
   WorkspacePortMapping
@@ -88,6 +95,56 @@ function mapMcpTool(tool: McpTool): UiMcpTool {
   }
 }
 
+function normalizeRawDebugSnapshot(raw: unknown): RawWindowDebugSnapshot {
+  if (Array.isArray(raw)) {
+    return {
+      entries: raw as RawWindowDebugEntry[],
+      diagnostic: {
+        count: raw.length,
+        strategy: 'legacy-array-shape'
+      }
+    }
+  }
+
+  if (!raw || typeof raw !== 'object') {
+    return {
+      entries: [],
+      diagnostic: {
+        count: 0,
+        strategy: 'invalid-debug-shape'
+      }
+    }
+  }
+
+  const obj = raw as Record<string, unknown>
+  const entries = Array.isArray(obj.entries) ? (obj.entries as RawWindowDebugEntry[]) : []
+  const diagnosticRaw = obj.diagnostic
+
+  if (diagnosticRaw && typeof diagnosticRaw === 'object' && !Array.isArray(diagnosticRaw)) {
+    const diagnosticObj = diagnosticRaw as Record<string, unknown>
+    return {
+      entries,
+      diagnostic: {
+        count: Number.isFinite(Number(diagnosticObj.count)) ? Number(diagnosticObj.count) : entries.length,
+        strategy: typeof diagnosticObj.strategy === 'string' ? diagnosticObj.strategy : 'missing-strategy',
+        sessionId: Number.isFinite(Number(diagnosticObj.sessionId)) ? Number(diagnosticObj.sessionId) : undefined,
+        languageMode: typeof diagnosticObj.languageMode === 'string' ? diagnosticObj.languageMode : undefined,
+        openInputDesktopError: Number.isFinite(Number(diagnosticObj.openInputDesktopError))
+          ? Number(diagnosticObj.openInputDesktopError)
+          : undefined
+      }
+    }
+  }
+
+  return {
+    entries,
+    diagnostic: {
+      count: entries.length,
+      strategy: `snapshot-no-diagnostic:${Object.keys(obj).sort().join(',')}`
+    }
+  }
+}
+
 export function App(): JSX.Element {
   const [currentPage, setCurrentPage] = useState<PageId>('workspaces')
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -118,6 +175,19 @@ export function App(): JSX.Element {
   const [mcpOpen, setMcpOpen] = useState(false)
   const [mcpName, setMcpName] = useState('')
   const [mcpCommand, setMcpCommand] = useState('echo')
+
+  const [layoutOpen, setLayoutOpen] = useState(false)
+  const [layoutWorkspace, setLayoutWorkspace] = useState<{ id: string; name: string } | null>(null)
+  const [layoutPresets, setLayoutPresets] = useState<LayoutPresetSummary[]>([])
+  const [layoutInventory, setLayoutInventory] = useState<WindowInventoryEntry[]>([])
+  const [layoutRawDebug, setLayoutRawDebug] = useState<RawWindowDebugEntry[]>([])
+  const [layoutRawDebugDiagnostic, setLayoutRawDebugDiagnostic] = useState<RawWindowDebugDiagnostic | null>(null)
+  const [layoutBackendInfo, setLayoutBackendInfo] = useState<BackendDebugInfo | null>(null)
+  const [layoutShowRawDebug, setLayoutShowRawDebug] = useState(false)
+  const [layoutPresetName, setLayoutPresetName] = useState('')
+  const [layoutSelectedPresetId, setLayoutSelectedPresetId] = useState<string | null>(null)
+  const [layoutSelectedRuntimeIds, setLayoutSelectedRuntimeIds] = useState<Set<string>>(new Set())
+  const [layoutLoadResult, setLayoutLoadResult] = useState<LayoutLoadResult | null>(null)
 
   const runAction = useCallback(async (action: () => Promise<void>, options?: { busyMessage?: string }) => {
     try {
@@ -397,6 +467,154 @@ export function App(): JSX.Element {
     })
   }
 
+  const refreshLayoutManagerData = useCallback(async (workspaceId: string, preferredPresetId?: string | null) => {
+    const [presetResult, inventoryResult, rawDebugResult] = await Promise.all([
+      unwrap(await getApi().layout.listPresets(workspaceId)),
+      unwrap(await getApi().layout.inventory(workspaceId)),
+      unwrap(await getApi().layout.debugRawWindows(workspaceId))
+    ])
+
+    const presets = Array.isArray(presetResult) ? presetResult : []
+    const inventory = Array.isArray(inventoryResult) ? inventoryResult : []
+    const snapshot = normalizeRawDebugSnapshot(rawDebugResult)
+    const rawDebug = snapshot.entries
+
+    setLayoutPresets(presets)
+    setLayoutInventory(inventory)
+    setLayoutRawDebug(rawDebug)
+    setLayoutRawDebugDiagnostic(snapshot.diagnostic)
+
+    try {
+      const backendInfo = unwrap(await getApi().debug.backendInfo())
+      setLayoutBackendInfo(backendInfo)
+    } catch {
+      setLayoutBackendInfo(null)
+    }
+
+    const selected = preferredPresetId && presets.some((preset) => preset.id === preferredPresetId)
+      ? preferredPresetId
+      : (presets[0]?.id ?? null)
+    setLayoutSelectedPresetId(selected)
+    setLayoutPresetName(selected ? (presets.find((preset) => preset.id === selected)?.name ?? '') : '')
+    return { presets, inventory, rawDebug, selectedPresetId: selected }
+  }, [])
+
+  const openLayoutManager = (workspaceId: string) => {
+    const workspace = workspaces.find((item) => item.id === workspaceId)
+    if (!workspace) {
+      setLastError('Workspace not found.')
+      return
+    }
+
+    void runAction(async () => {
+      const data = await refreshLayoutManagerData(workspaceId)
+      setLayoutWorkspace({ id: workspace.id, name: workspace.name })
+      setLayoutSelectedRuntimeIds(new Set(data.inventory.map((entry) => entry.runtimeId)))
+      setLayoutLoadResult(null)
+      setLayoutShowRawDebug(false)
+      setLayoutOpen(true)
+    }, { busyMessage: 'LOADING LAYOUT MANAGER' })
+  }
+
+  const closeLayoutManager = () => {
+    setLayoutOpen(false)
+    setLayoutWorkspace(null)
+    setLayoutPresets([])
+    setLayoutInventory([])
+    setLayoutRawDebug([])
+    setLayoutRawDebugDiagnostic(null)
+    setLayoutBackendInfo(null)
+    setLayoutShowRawDebug(false)
+    setLayoutPresetName('')
+    setLayoutSelectedPresetId(null)
+    setLayoutSelectedRuntimeIds(new Set())
+    setLayoutLoadResult(null)
+  }
+
+  const refreshOpenLayoutManager = () => {
+    if (!layoutWorkspace) {
+      return
+    }
+    void runAction(async () => {
+      const data = await refreshLayoutManagerData(layoutWorkspace.id, layoutSelectedPresetId)
+      setLayoutSelectedRuntimeIds((current) => {
+        const stillValid = new Set<string>()
+        for (const runtimeId of current) {
+          if (data.inventory.some((entry) => entry.runtimeId === runtimeId)) {
+            stillValid.add(runtimeId)
+          }
+        }
+        if (stillValid.size === 0) {
+          return new Set(data.inventory.map((entry) => entry.runtimeId))
+        }
+        return stillValid
+      })
+    })
+  }
+
+  const toggleLayoutRuntimeSelection = (runtimeId: string) => {
+    setLayoutSelectedRuntimeIds((current) => {
+      const next = new Set(current)
+      if (next.has(runtimeId)) {
+        next.delete(runtimeId)
+      } else {
+        next.add(runtimeId)
+      }
+      return next
+    })
+  }
+
+  const saveLayoutPreset = (mode: 'create' | 'update') => {
+    if (!layoutWorkspace) {
+      return
+    }
+
+    void runAction(async () => {
+      if (!layoutPresetName.trim()) {
+        throw new Error('Preset name is required.')
+      }
+
+      if (layoutSelectedRuntimeIds.size === 0) {
+        throw new Error('Select at least one window for the preset.')
+      }
+
+      const saved = unwrap(await getApi().layout.savePreset(layoutWorkspace.id, {
+        presetId: mode === 'update' ? (layoutSelectedPresetId ?? undefined) : undefined,
+        name: layoutPresetName.trim(),
+        selectedRuntimeIds: Array.from(layoutSelectedRuntimeIds)
+      }))
+
+      await refreshLayoutManagerData(layoutWorkspace.id, saved.id)
+      await refreshWorkspaces()
+    })
+  }
+
+  const deleteLayoutPreset = () => {
+    if (!layoutWorkspace || !layoutSelectedPresetId) {
+      return
+    }
+
+    void runAction(async () => {
+      unwrap(await getApi().layout.deletePreset(layoutWorkspace.id, layoutSelectedPresetId))
+      setLayoutLoadResult(null)
+      await refreshLayoutManagerData(layoutWorkspace.id, null)
+      await refreshWorkspaces()
+    })
+  }
+
+  const loadLayoutPreset = () => {
+    if (!layoutWorkspace || !layoutSelectedPresetId) {
+      return
+    }
+
+    void runAction(async () => {
+      const result = unwrap(await getApi().layout.loadPreset(layoutWorkspace.id, layoutSelectedPresetId))
+      setLayoutLoadResult(result)
+      await refreshLayoutManagerData(layoutWorkspace.id, layoutSelectedPresetId)
+      await refreshWorkspaces()
+    }, { busyMessage: 'APPLYING WINDOW LAYOUT' })
+  }
+
   const renderPage = () => {
     switch (currentPage) {
       case 'workspaces':
@@ -410,6 +628,7 @@ export function App(): JSX.Element {
             onStop={stopWorkspace}
             onDelete={openDeleteWorkspace}
             onCreate={openCreateWorkspace}
+            onManageLayout={openLayoutManager}
             onRefresh={() => void runAction(refreshWorkspaces)}
           />
         )
@@ -560,6 +779,167 @@ export function App(): JSX.Element {
               >
                 Delete
               </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {layoutOpen && layoutWorkspace && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-5xl bg-surface border border-border rounded p-5 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <h3 className="text-white text-sm font-mono font-bold">MANAGE_LAYOUT_PRESETS :: {layoutWorkspace.name}</h3>
+              <div className="flex items-center gap-2">
+                <Button variant="secondary" size="sm" onClick={refreshOpenLayoutManager}>
+                  Refresh
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setLayoutShowRawDebug((current) => !current)}
+                >
+                  {layoutShowRawDebug ? 'Hide Raw Debug' : 'Show Raw Debug'}
+                </Button>
+                <Button variant="secondary" size="sm" onClick={closeLayoutManager}>
+                  Close
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-3">
+                <div className="space-y-2">
+                  <label className="text-xs font-mono text-slate-400 uppercase tracking-wider">Preset</label>
+                  <select
+                    value={layoutSelectedPresetId ?? ''}
+                    onChange={(event) => {
+                      const nextId = event.target.value || null
+                      setLayoutSelectedPresetId(nextId)
+                      const preset = layoutPresets.find((item) => item.id === nextId)
+                      setLayoutPresetName(preset?.name ?? '')
+                      setLayoutLoadResult(null)
+                    }}
+                    className="w-full mt-1 bg-elevated border border-border rounded px-2 py-2 text-sm font-mono text-white focus:outline-none focus:border-primary/50"
+                  >
+                    <option value="">Select preset</option>
+                    {layoutPresets.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name} ({preset.slotCount})
+                      </option>
+                    ))}
+                  </select>
+                  <Input label="Preset Name" value={layoutPresetName} onChange={setLayoutPresetName} />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button variant="primary" size="sm" onClick={() => saveLayoutPreset('create')}>
+                    Save New
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!layoutSelectedPresetId}
+                    onClick={() => saveLayoutPreset('update')}
+                  >
+                    Update Selected
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={!layoutSelectedPresetId}
+                    onClick={deleteLayoutPreset}
+                  >
+                    Delete
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!layoutSelectedPresetId}
+                    onClick={loadLayoutPreset}
+                  >
+                    Load
+                  </Button>
+                </div>
+                {layoutLoadResult && (
+                  <div className="border border-border rounded p-3 space-y-1 bg-elevated/40">
+                    <p className="text-xs font-mono text-slate-300">
+                      Load Result: VSCode started {layoutLoadResult.startedCounts.vscode}, Shell started {layoutLoadResult.startedCounts.shell}
+                    </p>
+                    {layoutLoadResult.slotResults.map((result) => (
+                      <p
+                        key={result.slotId}
+                        className={`text-xs font-mono ${result.status === 'failed' ? 'text-error' : result.status === 'spawned' ? 'text-warning' : 'text-primary'}`}
+                      >
+                        {result.slotId} [{result.kind}] :: {result.status}{result.reason ? ` (${result.reason})` : ''}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-mono text-slate-400 uppercase tracking-wider">
+                  Window Inventory ({layoutInventory.length})
+                </p>
+                <p className="text-xs font-mono text-slate-500">
+                  Raw windows snapshot: {layoutRawDebug.length}
+                </p>
+                {layoutRawDebugDiagnostic && (
+                  <p className="text-xs font-mono text-slate-500">
+                    strategy={layoutRawDebugDiagnostic.strategy} session={layoutRawDebugDiagnostic.sessionId ?? -1} lang={layoutRawDebugDiagnostic.languageMode ?? 'n/a'} openInputDesktopError={layoutRawDebugDiagnostic.openInputDesktopError ?? 0}
+                  </p>
+                )}
+                {layoutBackendInfo && (
+                  <p className="text-xs font-mono text-slate-500 break-all">
+                    backend pid={layoutBackendInfo.pid} version={layoutBackendInfo.version} userData={layoutBackendInfo.userDataPath}
+                  </p>
+                )}
+                <div className="max-h-[360px] overflow-auto border border-border rounded">
+                  {layoutInventory.length === 0 && (
+                    <p className="text-xs font-mono text-slate-500 p-3">No workspace windows detected.</p>
+                  )}
+                  {layoutInventory.map((entry) => (
+                    <label
+                      key={entry.runtimeId}
+                      className="flex items-start gap-2 px-3 py-2 border-b border-border/50 last:border-b-0 text-xs font-mono text-slate-200 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={layoutSelectedRuntimeIds.has(entry.runtimeId)}
+                        onChange={() => toggleLayoutRuntimeSelection(entry.runtimeId)}
+                        className="mt-0.5"
+                      />
+                      <span className="flex-1">
+                        <span className="text-slate-100">{entry.kind}</span> :: {entry.title ?? entry.runtimeId}
+                        <br />
+                        <span className="text-slate-400">
+                          {entry.bounds.left},{entry.bounds.top} {entry.bounds.width}x{entry.bounds.height}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {layoutShowRawDebug && (
+                  <div className="max-h-[240px] overflow-auto border border-border rounded">
+                    {layoutRawDebug.length === 0 && (
+                      <p className="text-xs font-mono text-slate-500 p-3">No raw windows from EnumWindows.</p>
+                    )}
+                    {layoutRawDebug.map((entry) => (
+                      <div
+                        key={`raw-${entry.pid}-${entry.hwnd}`}
+                        className="px-3 py-2 border-b border-border/50 last:border-b-0 text-xs font-mono text-slate-200"
+                      >
+                        <span className="text-slate-100">{entry.processName || '<unknown process>'}</span>
+                        {' :: '}
+                        {entry.title || '<no title>'}
+                        <br />
+                        <span className="text-slate-400">
+                          pid={entry.pid} hwnd={entry.hwnd} vis={entry.isVisible ? '1' : '0'} titleLen={entry.titleLength} bounds={entry.hasBounds ? '1' : '0'} kind={entry.matchedKind ?? 'none'} reason={entry.matchReason}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
