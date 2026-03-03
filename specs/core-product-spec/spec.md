@@ -17,9 +17,11 @@ parents: []
 children:
   - tray-first
   - window-layout-management
+  - github-cli-repo-access
 depends_on: []
 used_by:
   - window-layout-management
+  - github-cli-repo-access
 index: specs/index.md
 ---
 

@@ -6,13 +6,14 @@ import os from 'node:os'
 const ALGORITHM = 'aes-256-cbc'
 const APP_DIR = path.join(os.homedir(), '.agent-in-a-box')
 const STORE_PATH = path.join(APP_DIR, 'secrets.json')
-// In a real production app, this key should be managed more securely (e.g., via Windows DPAPI)
-// For this implementation, we use a derived key for demonstration of persistence.
-const ENCRYPTION_KEY = createHash('sha256').update('agent-in-a-box-default-key').digest()
+const ENCRYPTION_KEY = createHash('sha256')
+  .update(`${os.userInfo().username}|${os.hostname()}|agent-in-a-box`)
+  .digest()
 
 export interface SecretStoreAdapter {
   set(key: string, value: string): string
   delete(key: string): void
+  get(key: string): string | null
   getRef(key: string): { key: string; ref: string; exists: boolean }
 }
 
@@ -83,6 +84,10 @@ export class SecretStore implements SecretStoreAdapter {
   delete(key: string): void {
     this.secrets.delete(key)
     this.save()
+  }
+
+  get(key: string): string | null {
+    return this.secrets.get(key) ?? null
   }
 
   getRef(key: string): { key: string; ref: string; exists: boolean } {

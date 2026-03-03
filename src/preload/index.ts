@@ -35,12 +35,26 @@ const appApi: IpcApi = {
     backendInfo: () => ipcRenderer.invoke('debug.backendInfo')
   },
   layout: {
-    inventory: (workspaceId) => ipcRenderer.invoke('layout.inventory', { workspaceId }),
+    inventory: (workspaceId, scope) => ipcRenderer.invoke('layout.inventory', { workspaceId, scope }),
     debugRawWindows: (workspaceId) => ipcRenderer.invoke('layout.debug.rawWindows', { workspaceId }),
     listPresets: (workspaceId) => ipcRenderer.invoke('layout.preset.list', { workspaceId }),
     savePreset: (workspaceId, input) => ipcRenderer.invoke('layout.preset.save', { workspaceId, input }),
     deletePreset: (workspaceId, presetId) => ipcRenderer.invoke('layout.preset.delete', { workspaceId, presetId }),
-    loadPreset: (workspaceId, presetId) => ipcRenderer.invoke('layout.preset.load', { workspaceId, presetId })
+    loadPreset: (workspaceId, presetId) => ipcRenderer.invoke('layout.preset.load', { workspaceId, presetId }),
+    closeAllManaged: (workspaceId) => ipcRenderer.invoke('layout.managedWindows.closeAll', { workspaceId })
+  },
+  github: {
+    oauthStart: () => ipcRenderer.invoke('github.oauth.start'),
+    oauthPoll: (deviceCode) => ipcRenderer.invoke('github.oauth.poll', deviceCode),
+    oauthCancel: (deviceCode) => ipcRenderer.invoke('github.oauth.cancel', deviceCode),
+    connectStatus: () => ipcRenderer.invoke('github.connect.status'),
+    listInstallations: () => ipcRenderer.invoke('github.installations.list'),
+    syncInstallations: () => ipcRenderer.invoke('github.installation.sync'),
+    listRepos: () => ipcRenderer.invoke('github.repos.list'),
+    bindWorkspaceRepo: (input) => ipcRenderer.invoke('github.workspaceRepo.bind', input),
+    listWorkspaceRepos: (workspaceId) => ipcRenderer.invoke('github.workspaceRepo.list', workspaceId),
+    unbindWorkspaceRepo: (input) => ipcRenderer.invoke('github.workspaceRepo.unbind', input),
+    tokenForRepo: (input) => ipcRenderer.invoke('github.auth.tokenForRepo', input)
   }
 }
 

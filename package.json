@@ -54,6 +54,10 @@
           "*.ico",
           "*.png"
         ]
+      },
+      {
+        "from": "tools/aib_github_cli",
+        "to": "tools/aib_github_cli"
       }
     ],
     "win": {

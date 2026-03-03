@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
+  WindowKind,
   WorkspacePortAvailability,
   WorkspacePortAvailabilityInput,
   WorkspacePortMapping,
@@ -15,6 +16,7 @@ import type { VSCodeConnector } from '../adapters/vscode-connector'
 import type { ShellConnector } from '../adapters/shell-connector'
 import type { SettingsRepository } from '../repositories/settings.repository'
 import type { PortPolicyService } from './port-policy.service'
+import type { WindowManager } from '../adapters/window-manager'
 
 const NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9-_]{1,62}$/
 const PORT_RANGE_MIN = 1
@@ -23,6 +25,13 @@ const DEFAULT_WORKSPACE_ENV: Record<string, string> = {
   HOST: '0.0.0.0',
   HOSTNAME: '0.0.0.0'
 }
+const GITHUB_WORKSPACE_ENV_KEYS = [
+  'AIB_GITHUB_OAUTH_CLIENT_ID',
+  'AIB_GITHUB_OAUTH_SCOPE'
+] as const
+const CONNECT_TRACK_TIMEOUT_SYNC_MS = 20000
+const CONNECT_TRACK_TIMEOUT_ASYNC_MS = 6000
+const CONNECT_TRACK_POLL_MS = 700
 
 export class WorkspaceModule {
   constructor(
@@ -32,7 +41,8 @@ export class WorkspaceModule {
     private readonly vscodeConnector: VSCodeConnector,
     private readonly shellConnector: ShellConnector,
     private readonly settingsRepository: SettingsRepository,
-    private readonly portPolicyService: PortPolicyService
+    private readonly portPolicyService: PortPolicyService,
+    private readonly windowManager: WindowManager
   ) { }
 
   async list(): Promise<Workspace[]> {
@@ -120,6 +130,7 @@ export class WorkspaceModule {
     this.logging.logWorkspace(record.id, 'info', 'workspace.create', `Workspace ${record.name} created.`)
 
     await this.runtime.startContainer(record.containerName)
+    await this.ensureGithubCliBestEffort(record.id, record.containerName)
     const started = this.workspaceRepository.updateStatus(record.id, 'running')
     this.logging.logWorkspace(record.id, 'info', 'workspace.start', `Workspace ${record.name} auto-started after create.`)
 
@@ -150,6 +161,7 @@ export class WorkspaceModule {
   async start(id: string): Promise<Workspace> {
     const record = this.requireWorkspace(id)
     await this.runtime.startContainer(record.containerName)
+    await this.ensureGithubCliBestEffort(record.id, record.containerName)
     const updated = this.workspaceRepository.updateStatus(id, 'running')
     this.logging.logWorkspace(id, 'info', 'workspace.start', `Workspace ${updated.name} started.`)
 
@@ -188,24 +200,66 @@ export class WorkspaceModule {
     return { id: record.id }
   }
 
-  async connect(id: string): Promise<{ id: string; connected: boolean }> {
+  async connect(
+    id: string,
+    options?: { trackingMode?: 'sync' | 'async' }
+  ): Promise<{ id: string; connected: boolean }> {
     const record = this.requireWorkspace(id)
     const settings = this.settingsRepository.getSettings()
+    const baseline = await this.captureInventoryBaseline(record.name, record.containerName, 'vscode')
     await this.vscodeConnector.connect(settings.vscodePath, {
       workspaceName: record.name,
       containerName: record.containerName
     })
+    const trackingMode = options?.trackingMode ?? 'async'
+    const trackPromise = this.trackManagedWindowsAfterLaunch(
+      record.id,
+      record.name,
+      record.containerName,
+      'vscode',
+      'connect',
+      baseline,
+      {
+        timeoutMs: trackingMode === 'sync' ? CONNECT_TRACK_TIMEOUT_SYNC_MS : CONNECT_TRACK_TIMEOUT_ASYNC_MS
+      }
+    )
+    if (trackingMode === 'sync') {
+      await trackPromise
+    } else {
+      void trackPromise.catch(() => undefined)
+    }
 
     this.logging.logWorkspace(id, 'info', 'workspace.connect', `Workspace ${record.name} connected to VSCode.`)
     return { id, connected: true }
   }
 
-  async connectShell(id: string): Promise<{ id: string; connected: boolean }> {
+  async connectShell(
+    id: string,
+    options?: { trackingMode?: 'sync' | 'async' }
+  ): Promise<{ id: string; connected: boolean }> {
     const record = this.requireWorkspace(id)
+    const baseline = await this.captureInventoryBaseline(record.name, record.containerName, 'shell')
     await this.shellConnector.connect({
       workspaceName: record.name,
       containerName: record.containerName
     })
+    const trackingMode = options?.trackingMode ?? 'async'
+    const trackPromise = this.trackManagedWindowsAfterLaunch(
+      record.id,
+      record.name,
+      record.containerName,
+      'shell',
+      'connectShell',
+      baseline,
+      {
+        timeoutMs: trackingMode === 'sync' ? CONNECT_TRACK_TIMEOUT_SYNC_MS : CONNECT_TRACK_TIMEOUT_ASYNC_MS
+      }
+    )
+    if (trackingMode === 'sync') {
+      await trackPromise
+    } else {
+      void trackPromise.catch(() => undefined)
+    }
 
     this.logging.logWorkspace(id, 'info', 'workspace.connectShell', `Workspace ${record.name} shell opened.`)
     return { id, connected: true }
@@ -274,6 +328,13 @@ export class WorkspaceModule {
       }
     }
 
+    for (const key of GITHUB_WORKSPACE_ENV_KEYS) {
+      const hostValue = process.env[key]
+      if (hostValue && !merged[key]) {
+        merged[key] = hostValue
+      }
+    }
+
     return merged
   }
 
@@ -322,5 +383,107 @@ export class WorkspaceModule {
     const hours = Math.floor(minutes / 60)
     const restMinutes = minutes % 60
     return `${hours}h ${restMinutes}m`
+  }
+
+  private async captureInventoryBaseline(
+    workspaceName: string,
+    containerName: string,
+    kind: WindowKind
+  ): Promise<Set<string>> {
+    try {
+      const inventory = await this.windowManager.getInventory(workspaceName, containerName)
+      return new Set(inventory.filter((entry) => entry.kind === kind).map((entry) => entry.runtimeId))
+    } catch {
+      return new Set()
+    }
+  }
+
+  private async trackManagedWindowsAfterLaunch(
+    workspaceId: string,
+    workspaceName: string,
+    containerName: string,
+    kind: WindowKind,
+    startedBy: 'connect' | 'connectShell',
+    baseline: Set<string>,
+    options?: { timeoutMs?: number; minSightings?: number }
+  ): Promise<void> {
+    const timeoutMs = options?.timeoutMs ?? CONNECT_TRACK_TIMEOUT_SYNC_MS
+    const minSightings = options?.minSightings ?? 2
+    const start = Date.now()
+    const sightings = new Map<string, number>()
+    let lastSeen = new Set<string>()
+    while ((Date.now() - start) < timeoutMs) {
+      try {
+        const inventory = await this.windowManager.getInventory(workspaceName, containerName)
+        const candidates = inventory.filter((entry) => entry.kind === kind && !baseline.has(entry.runtimeId))
+        const currentSeen = new Set<string>()
+        for (const candidate of candidates) {
+          currentSeen.add(candidate.runtimeId)
+          const nextSightings = lastSeen.has(candidate.runtimeId)
+            ? (sightings.get(candidate.runtimeId) ?? 0) + 1
+            : 1
+          sightings.set(candidate.runtimeId, nextSightings)
+        }
+
+        for (const runtimeId of Array.from(sightings.keys())) {
+          if (!currentSeen.has(runtimeId)) {
+            sightings.delete(runtimeId)
+          }
+        }
+
+        const stable = candidates.filter((entry) => (sightings.get(entry.runtimeId) ?? 0) >= minSightings)
+        if (stable.length > 0) {
+          for (const window of stable) {
+            this.workspaceRepository.upsertManagedWindow({
+              workspaceId,
+              runtimeId: window.runtimeId,
+              kind: window.kind,
+              pid: window.pid,
+              hwnd: window.hwnd,
+              startedBy
+            })
+          }
+          this.logging.logWorkspace(workspaceId, 'info', 'layout.managed.track', 'Managed window tracking updated.', {
+            startedBy,
+            kind,
+            trackedCount: stable.length
+          })
+          return
+        }
+        lastSeen = currentSeen
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        this.logging.logWorkspace(workspaceId, 'warn', 'layout.managed.track', 'Managed window tracking attempt failed.', {
+          startedBy,
+          kind,
+          technicalDetail: detail
+        })
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, CONNECT_TRACK_POLL_MS))
+    }
+
+    this.logging.logWorkspace(workspaceId, 'warn', 'layout.managed.track', 'No newly launched managed windows detected in timeout.', {
+      startedBy,
+      kind,
+      timeoutMs
+    })
+  }
+
+  private async ensureGithubCliBestEffort(workspaceId: string, containerName: string): Promise<void> {
+    try {
+      await this.runtime.ensureWorkspaceGithubCli(containerName)
+    } catch (error) {
+      const detail = error instanceof AppError
+        ? (error.technicalDetail ?? error.userMessage)
+        : (error instanceof Error ? error.message : String(error))
+      this.logging.logWorkspace(
+        workspaceId,
+        'warn',
+        'workspace.githubCli.provision',
+        'GitHub CLI provisioning failed. Workspace continues without preinstalled GitHub CLI.',
+        { technicalDetail: detail }
+      )
+    }
   }
 }

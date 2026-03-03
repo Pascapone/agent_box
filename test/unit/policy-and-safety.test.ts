@@ -19,6 +19,7 @@ class RuntimeStub {
   }
   async createWorkspaceRuntime(): Promise<void> {}
   async startContainer(): Promise<void> {}
+  async ensureWorkspaceGithubCli(): Promise<void> {}
   async stopContainer(): Promise<void> {}
   async deleteWorkspaceRuntime() {
     return { containerDeleted: true, volumeDeleted: true }
@@ -42,7 +43,10 @@ const module = new WorkspaceModule(
     async launch(): Promise<void> {}
   }),
   settingsRepository,
-  new PortPolicyService(workspaceRepository)
+  new PortPolicyService(workspaceRepository),
+  {
+    async getInventory(): Promise<[]> { return [] }
+  } as any
 )
 
 const created = await module.create({ name: 'alpha-workspace', baseImage: 'ubuntu:22.04' })

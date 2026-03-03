@@ -1,6 +1,8 @@
 import type {
   IpcResult,
+  LayoutCloseAllResult,
   LayoutLoadResult,
+  LayoutManagedWindowScope,
   LayoutPreset,
   LayoutPresetSummary,
   RawWindowDebugSnapshot,
@@ -33,12 +35,23 @@ export class LayoutModule {
     private readonly loggingModule?: LoggingModule
   ) { }
 
-  async inventory(workspaceId: string): Promise<IpcResult<WindowInventoryEntry[]>> {
+  async inventory(workspaceId: string, scope: LayoutManagedWindowScope = 'managed'): Promise<IpcResult<WindowInventoryEntry[]>> {
     return this.execute(async () => {
       const workspace = this.requireWorkspace(workspaceId)
-      const inventory = await this.windowManager.getInventory(workspace.name, workspace.containerName)
+      const discovered = await this.windowManager.getInventory(workspace.name, workspace.containerName)
+      const managedRuntimeIds = this.reconcileManagedWindows(workspace.id, discovered)
+      const inventory = scope === 'managed'
+        ? discovered
+          .filter((entry) => managedRuntimeIds.has(entry.runtimeId))
+          .map((entry) => ({ ...entry, source: 'managed' as const }))
+        : discovered.map((entry) => ({
+          ...entry,
+          source: managedRuntimeIds.has(entry.runtimeId) ? ('managed' as const) : ('discovered' as const)
+        }))
       this.logWorkspace(workspace.id, 'info', 'layout.inventory', 'Layout inventory collected.', {
-        count: inventory.length
+        count: inventory.length,
+        scope,
+        managedCount: inventory.filter((entry) => entry.source === 'managed').length
       })
       return inventory
     })
@@ -150,7 +163,7 @@ export class LayoutModule {
         await this.workspaceModule.start(workspaceId)
       }
 
-      const firstInventory = await this.windowManager.getInventory(workspace.name, workspace.containerName)
+      const firstInventory = await this.getManagedInventory(workspace)
       const firstMapping = this.mapSlots(parsedPreset.slots, firstInventory)
       const missing = this.findMissingSlots(parsedPreset.slots, firstMapping)
 
@@ -161,17 +174,17 @@ export class LayoutModule {
 
       for (const slot of missing) {
         if (slot.kind === 'vscode') {
-          await this.workspaceModule.connect(workspaceId)
+          await this.workspaceModule.connect(workspaceId, { trackingMode: 'sync' })
           startedCounts.vscode += 1
         } else {
-          await this.workspaceModule.connectShell(workspaceId)
+          await this.workspaceModule.connectShell(workspaceId, { trackingMode: 'sync' })
           startedCounts.shell += 1
         }
       }
 
       const minKindCounts = this.requiredKindCounts(parsedPreset.slots)
       const finalInventory = startedCounts.vscode > 0 || startedCounts.shell > 0
-        ? await this.waitForInventory(workspace, minKindCounts)
+        ? await this.waitForManagedInventory(workspace, minKindCounts)
         : firstInventory
 
       const finalMapping = this.mapSlots(parsedPreset.slots, finalInventory)
@@ -220,6 +233,48 @@ export class LayoutModule {
     })
   }
 
+  async closeAllManagedWindows(workspaceId: string): Promise<IpcResult<LayoutCloseAllResult>> {
+    return this.execute(async () => {
+      const workspace = this.requireWorkspace(workspaceId)
+      const tracked = this.workspaceRepository.listManagedWindows(workspaceId, ['active', 'stale'])
+      if (tracked.length === 0) {
+        return {
+          workspaceId,
+          results: []
+        }
+      }
+
+      const discovered = await this.windowManager.getInventory(workspace.name, workspace.containerName)
+      const discoveredByRuntimeId = new Map(discovered.map((entry) => [entry.runtimeId, entry] as const))
+      const closeTargets = tracked.map((trackedWindow) => {
+        const live = discoveredByRuntimeId.get(trackedWindow.runtimeId)
+        return {
+          runtimeId: trackedWindow.runtimeId,
+          hwnd: live?.hwnd ?? trackedWindow.hwnd ?? undefined,
+          pid: live?.pid ?? trackedWindow.pid ?? undefined
+        }
+      })
+
+      const results = await this.windowManager.closeWindows(closeTargets)
+      const toClosed = results
+        .filter((result) => result.status === 'closed' || result.status === 'not_found')
+        .map((result) => result.runtimeId)
+      this.workspaceRepository.setManagedWindowsState(workspaceId, toClosed, 'closed')
+
+      this.logWorkspace(workspace.id, 'info', 'layout.managed.closeAll', 'Close all managed windows executed.', {
+        trackedCount: tracked.length,
+        closedCount: results.filter((result) => result.status === 'closed').length,
+        notFoundCount: results.filter((result) => result.status === 'not_found').length,
+        failedCount: results.filter((result) => result.status === 'failed').length
+      })
+
+      return {
+        workspaceId,
+        results
+      }
+    })
+  }
+
   private async waitForInventory(
     workspace: WorkspaceRecord,
     minCounts: Record<WindowKind, number>
@@ -229,6 +284,26 @@ export class LayoutModule {
 
     while ((Date.now() - start) < INVENTORY_TIMEOUT_MS) {
       latest = await this.windowManager.getInventory(workspace.name, workspace.containerName)
+      const counts = this.inventoryKindCounts(latest)
+      if (counts.vscode >= minCounts.vscode && counts.shell >= minCounts.shell) {
+        return latest
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+    }
+
+    return latest
+  }
+
+  private async waitForManagedInventory(
+    workspace: WorkspaceRecord,
+    minCounts: Record<WindowKind, number>
+  ): Promise<WindowInventoryEntry[]> {
+    const start = Date.now()
+    let latest: WindowInventoryEntry[] = []
+
+    while ((Date.now() - start) < INVENTORY_TIMEOUT_MS) {
+      latest = await this.getManagedInventory(workspace)
       const counts = this.inventoryKindCounts(latest)
       if (counts.vscode >= minCounts.vscode && counts.shell >= minCounts.shell) {
         return latest
@@ -327,6 +402,27 @@ export class LayoutModule {
 
   private findMissingSlots(slots: LayoutSlot[], mapping: Map<string, WindowInventoryEntry>): LayoutSlot[] {
     return slots.filter((slot) => !mapping.has(slot.slotId))
+  }
+
+  private reconcileManagedWindows(workspaceId: string, discovered: WindowInventoryEntry[]): Set<string> {
+    const managed = this.workspaceRepository.listManagedWindows(workspaceId, ['active', 'stale'])
+    const managedRuntimeIds = new Set(managed.map((entry) => entry.runtimeId))
+    const visibleManagedRuntimeIds = discovered
+      .filter((entry) => managedRuntimeIds.has(entry.runtimeId))
+      .map((entry) => entry.runtimeId)
+
+    this.workspaceRepository.touchManagedWindows(workspaceId, visibleManagedRuntimeIds)
+    this.workspaceRepository.markMissingManagedWindowsStale(workspaceId, visibleManagedRuntimeIds)
+
+    return managedRuntimeIds
+  }
+
+  private async getManagedInventory(workspace: WorkspaceRecord): Promise<WindowInventoryEntry[]> {
+    const discovered = await this.windowManager.getInventory(workspace.name, workspace.containerName)
+    const managedRuntimeIds = this.reconcileManagedWindows(workspace.id, discovered)
+    return discovered
+      .filter((entry) => managedRuntimeIds.has(entry.runtimeId))
+      .map((entry) => ({ ...entry, source: 'managed' as const }))
   }
 
   private requireWorkspace(workspaceId: string): WorkspaceRecord {

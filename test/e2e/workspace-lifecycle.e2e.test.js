@@ -10,7 +10,18 @@ for (const channel of [
   'workspace.delete',
   'workspace.connect',
   'workspace.portAvailability',
-  'docker.healthCheck'
+  'docker.healthCheck',
+  'github.oauth.start',
+  'github.oauth.poll',
+  'github.oauth.cancel',
+  'github.connect.status',
+  'github.installations.list',
+  'github.installation.sync',
+  'github.repos.list',
+  'github.workspaceRepo.bind',
+  'github.workspaceRepo.list',
+  'github.workspaceRepo.unbind',
+  'github.auth.tokenForRepo'
 ]) {
   assert.match(registerIpc, new RegExp(`'${channel}'`))
 }

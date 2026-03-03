@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict'
+﻿import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { runMigrations } from '../../../src/main/backend/persistence/database.js'
 import { WorkspaceRepository } from '../../../src/main/backend/repositories/workspace.repository.js'
@@ -25,6 +25,8 @@ class RuntimeStateStub {
     this.states.set(containerName, 'running')
   }
 
+  async ensureWorkspaceGithubCli(): Promise<void> {}
+
   async stopContainer(containerName: string): Promise<void> {
     this.states.set(containerName, 'stopped')
   }
@@ -48,7 +50,10 @@ const module = new WorkspaceModule(
     async launch(): Promise<void> {}
   }),
   new SettingsRepository(db),
-  new PortPolicyService(new WorkspaceRepository(db))
+  new PortPolicyService(new WorkspaceRepository(db)),
+  {
+    async getInventory(): Promise<[]> { return [] }
+  } as any
 )
 
 const created = await module.create({
@@ -68,3 +73,4 @@ const deleted = await module.delete({ id: created.id, confirmationName: 'e2e-wor
 assert.equal(deleted.id, created.id)
 
 console.log('e2e lifecycle tests passed')
+

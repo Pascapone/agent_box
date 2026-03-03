@@ -2,6 +2,8 @@ import type { DockerHealth } from '../../../shared/contracts'
 import type { WorkspacePortMapping } from '../../../shared/contracts'
 import { AppError } from '../domain/errors'
 import type { CommandRunner } from './command-runner'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 export interface RuntimeWorkspaceConfig {
   containerName: string
@@ -12,7 +14,10 @@ export interface RuntimeWorkspaceConfig {
 }
 
 export class RuntimeAdapterDockerCli {
-  constructor(private readonly runner: CommandRunner) {}
+  constructor(
+    private readonly runner: CommandRunner,
+    private readonly options?: { githubCliSourceDir?: string }
+  ) {}
 
   async healthCheck(): Promise<DockerHealth> {
     const result = await this.runner.run('docker', ['version', '--format', '{{json .}}'])
@@ -141,6 +146,68 @@ export class RuntimeAdapterDockerCli {
 
   async restartWrapper(wrapperName: string): Promise<void> {
     await this.runOrThrow('docker', ['container', 'restart', wrapperName], 'Failed to restart MCP wrapper container.')
+  }
+
+  async ensureWorkspaceGithubCli(containerName: string): Promise<void> {
+    const sourceDir = this.options?.githubCliSourceDir
+    if (!sourceDir) {
+      throw new AppError({
+        category: 'IntegrationError',
+        userMessage: 'GitHub CLI source directory is not configured.'
+      })
+    }
+
+    const absoluteSource = resolve(sourceDir)
+    if (!existsSync(absoluteSource)) {
+      throw new AppError({
+        category: 'IntegrationError',
+        userMessage: 'GitHub CLI source directory does not exist.',
+        technicalDetail: absoluteSource
+      })
+    }
+
+    const ensureToolsScript = [
+      'set -eu',
+      'if ! command -v git >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then',
+      '  if command -v apt-get >/dev/null 2>&1; then',
+      '    apt-get update >/dev/null 2>&1',
+      '    DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-pip git ca-certificates >/dev/null 2>&1',
+      '  elif command -v apk >/dev/null 2>&1; then',
+      '    apk add --no-cache python3 py3-pip git ca-certificates >/dev/null 2>&1',
+      '  else',
+      '    echo "No supported package manager (apt-get/apk) to install python3/pip/git." >&2',
+      '    exit 1',
+      '  fi',
+      'fi',
+      'python3 -m pip --version >/dev/null 2>&1 || python3 -m ensurepip --upgrade >/dev/null 2>&1'
+    ].join('\n')
+
+    await this.runOrThrow(
+      'docker',
+      ['exec', containerName, 'sh', '-lc', ensureToolsScript],
+      'Workspace image cannot install required tools (python3/pip/git) for GitHub CLI.'
+    )
+    await this.runOrThrow(
+      'docker',
+      ['cp', `${absoluteSource}/.`, `${containerName}:/opt/aib-github-cli`],
+      'Failed to copy GitHub CLI into workspace.'
+    )
+    await this.runOrThrow(
+      'docker',
+      [
+        'exec',
+        containerName,
+        'sh',
+        '-lc',
+        'python3 -m pip install --disable-pip-version-check --no-input --break-system-packages -r /opt/aib-github-cli/requirements.txt'
+      ],
+      'Failed to install Textual in workspace.'
+    )
+    await this.runOrThrow(
+      'docker',
+      ['exec', containerName, 'sh', '-lc', 'chmod +x /opt/aib-github-cli/aib-github && ln -sf /opt/aib-github-cli/aib-github /usr/local/bin/aib-github'],
+      'Failed to activate GitHub CLI in workspace.'
+    )
   }
 
   private async runOrThrow(command: string, args: string[], userMessage: string): Promise<void> {

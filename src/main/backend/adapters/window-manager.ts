@@ -44,6 +44,12 @@ interface RawWindowsScanResult {
   diagnostic: RawWindowDebugDiagnostic
 }
 
+interface CloseWindowResult {
+  runtimeId: string
+  status: 'closed' | 'not_found' | 'failed'
+  reason?: string
+}
+
 const TERMINAL_PROCESS_TOKENS = [
   'powershell',
   'pwsh',
@@ -357,6 +363,9 @@ try {
     }
 
     const script = `
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -377,6 +386,8 @@ foreach ($target in $targets) {
   [Win32Set]::ShowWindow($hwnd, 1) | Out-Null
   [Win32Set]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.Left, $target.Top, $target.Width, $target.Height, 0x0004) | Out-Null
 }
+
+Write-Output "ok"
 `
 
     try {
@@ -387,6 +398,117 @@ foreach ($target in $targets) {
         userMessage: 'Failed to apply window layout.',
         technicalDetail: error instanceof Error ? error.message : String(error)
       })
+    }
+  }
+
+  async closeWindows(targets: Array<{ runtimeId: string; hwnd?: string; pid?: number }>): Promise<CloseWindowResult[]> {
+    if (targets.length === 0) {
+      return []
+    }
+
+    if (process.platform !== 'win32') {
+      return targets.map((target) => ({
+        runtimeId: target.runtimeId,
+        status: 'failed',
+        reason: 'unsupported-platform'
+      }))
+    }
+
+    const payload = JSON.stringify(
+      targets.map((target) => ({
+        runtimeId: target.runtimeId,
+        hwnd: target.hwnd ?? null,
+        pid: target.pid ?? null
+      }))
+    )
+
+    const script = `
+$ErrorActionPreference = 'Stop'
+
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+
+public class Win32Close {
+  [DllImport("user32.dll")]
+  public static extern bool IsWindow(IntPtr hWnd);
+
+  [DllImport("user32.dll")]
+  public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+}
+"@
+
+$targets = @'
+${payload}
+'@ | ConvertFrom-Json
+
+$results = @()
+foreach ($target in $targets) {
+  $status = 'failed'
+  $reason = $null
+
+  try {
+    if ($null -ne $target.hwnd -and [string]$target.hwnd -ne '') {
+      $hwnd = [IntPtr]::new([Int64]$target.hwnd)
+      if ([Win32Close]::IsWindow($hwnd)) {
+        if ([Win32Close]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) {
+          $status = 'closed'
+        } else {
+          $status = 'failed'
+          $reason = 'wm_close_failed'
+        }
+      } else {
+        $status = 'not_found'
+        $reason = 'hwnd_not_found'
+      }
+    } elseif ($null -ne $target.pid) {
+      $proc = Get-Process -Id ([int]$target.pid) -ErrorAction SilentlyContinue
+      if ($null -eq $proc) {
+        $status = 'not_found'
+        $reason = 'pid_not_found'
+      } else {
+        $closed = $false
+        try {
+          $closed = $proc.CloseMainWindow()
+        } catch {
+          $closed = $false
+        }
+
+        if (-not $closed) {
+          Stop-Process -Id ([int]$target.pid) -ErrorAction Stop
+        }
+        $status = 'closed'
+      }
+    } else {
+      $status = 'failed'
+      $reason = 'missing_hwnd_pid'
+    }
+  } catch {
+    $status = 'failed'
+    $reason = $_.Exception.Message
+  }
+
+  $results += @{
+    runtimeId = [string]$target.runtimeId
+    status = [string]$status
+    reason = if ($null -eq $reason) { $null } else { [string]$reason }
+  }
+}
+
+$results | ConvertTo-Json -Compress -Depth 5
+`
+
+    try {
+      const output = await this.runPowerShell(script)
+      const parsed = JSON.parse(output) as unknown
+      return this.parseCloseWindowResults(parsed, targets)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      return targets.map((target) => ({
+        runtimeId: target.runtimeId,
+        status: 'failed',
+        reason: detail
+      }))
     }
   }
 
@@ -548,6 +670,44 @@ foreach ($target in $targets) {
         ? undefined
         : Number(envelope.openInputDesktopError)
     }
+  }
+
+  private parseCloseWindowResults(
+    value: unknown,
+    fallbackTargets: Array<{ runtimeId: string }>
+  ): CloseWindowResult[] {
+    const items = Array.isArray(value) ? value : [value]
+    const parsed = items.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return null
+      }
+
+      const row = item as Record<string, unknown>
+      const runtimeId = typeof row.runtimeId === 'string' ? row.runtimeId : null
+      const status = row.status === 'closed' || row.status === 'not_found' || row.status === 'failed'
+        ? row.status
+        : null
+      if (!runtimeId || !status) {
+        return null
+      }
+
+      const reason = row.reason === undefined || row.reason === null ? undefined : String(row.reason)
+      const output: CloseWindowResult = { runtimeId, status }
+      if (reason !== undefined) {
+        output.reason = reason
+      }
+      return output
+    }).filter((item): item is CloseWindowResult => item !== null)
+
+    if (parsed.length > 0) {
+      return parsed
+    }
+
+    return fallbackTargets.map((target) => ({
+      runtimeId: target.runtimeId,
+      status: 'failed',
+      reason: 'invalid-close-result-shape'
+    }))
   }
 
   private async runPowerShell(script: string): Promise<string> {

@@ -3,6 +3,9 @@ import { join } from 'node:path'
 import { registerBackendIpc } from './backend/ipc/register-ipc'
 import { TrayManager } from './tray/tray-manager'
 import type { LoggingModule } from './backend/services/logging.module'
+import { loadProjectEnv } from './bootstrap-env'
+
+loadProjectEnv()
 
 let mainWindow: BrowserWindow | null = null
 let trayManager: TrayManager | null = null

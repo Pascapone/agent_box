@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict'
+﻿import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { runMigrations } from '../../../src/main/backend/persistence/database.js'
 import { WorkspaceRepository } from '../../../src/main/backend/repositories/workspace.repository.js'
@@ -21,6 +21,7 @@ class RuntimeContractStub {
   async ensureLinuxImage(): Promise<void> {}
   async createWorkspaceRuntime(): Promise<void> {}
   async startContainer(): Promise<void> {}
+  async ensureWorkspaceGithubCli(): Promise<void> {}
   async stopContainer(): Promise<void> {}
   async deleteWorkspaceRuntime() {
     return { containerDeleted: true, volumeDeleted: true }
@@ -40,7 +41,10 @@ const workspaceModule = new WorkspaceModule(
     async launch(): Promise<void> {}
   }),
   new SettingsRepository(db),
-  new PortPolicyService(new WorkspaceRepository(db))
+  new PortPolicyService(new WorkspaceRepository(db)),
+  {
+    async getInventory(): Promise<[]> { return [] }
+  } as any
 )
 const settingsModule = new SettingsModule(
   new SettingsRepository(db),
@@ -70,3 +74,4 @@ assert.equal(Array.isArray(tool.args), true)
 assert.equal(typeof tool.command, 'string')
 
 console.log('contract tests passed')
+

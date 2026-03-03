@@ -1,8 +1,13 @@
 import { app } from 'electron'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import type {
   IpcResult,
+  LayoutManagedWindowScope,
   SaveLayoutPresetInput,
+  WorkspaceRepoBindingUpsertInput,
+  WorkspaceRepoBindingDeleteInput,
+  GitHubRepoTokenInput,
   McpToolCreateInput,
   McpToolUpdateInput,
   SettingsUpdateInput,
@@ -18,6 +23,7 @@ import { WorkspaceRepository } from '../repositories/workspace.repository'
 import { SettingsRepository } from '../repositories/settings.repository'
 import { LogsRepository } from '../repositories/logs.repository'
 import { McpToolRepository } from '../repositories/mcp.repository'
+import { GitHubRepository } from '../repositories/github.repository'
 import { RuntimeAdapterDockerCli } from '../runtime/docker-runtime'
 import { NodeCommandRunner } from '../runtime/command-runner'
 import { LoggingModule } from '../services/logging.module'
@@ -29,6 +35,7 @@ import { MCPModule } from '../services/mcp.module'
 import { SecretStore } from '../adapters/secret-store'
 import { WindowManager } from '../adapters/window-manager'
 import { LayoutModule } from '../services/layout.module'
+import { GitHubModule } from '../services/github.module'
 import {
   ensureBoolean,
   ensureNumber,
@@ -155,10 +162,19 @@ function validateMcpUpdate(input: unknown): McpToolUpdateInput {
   }
 }
 
-function validateLayoutWorkspacePayload(input: unknown): { workspaceId: string } {
+function validateLayoutWorkspacePayload(input: unknown): { workspaceId: string; scope?: LayoutManagedWindowScope } {
   const object = ensureObject(input, 'layout payload must be an object.')
+  const scope = ensureOptionalString(object.scope, 'scope')
+  if (scope !== undefined && scope !== 'managed' && scope !== 'all') {
+    throw new AppError({
+      category: 'ValidationError',
+      userMessage: 'Field "scope" must be managed or all.'
+    })
+  }
+
   return {
-    workspaceId: ensureString(object.workspaceId, 'workspaceId')
+    workspaceId: ensureString(object.workspaceId, 'workspaceId'),
+    scope: scope as LayoutManagedWindowScope | undefined
   }
 }
 
@@ -180,6 +196,43 @@ function validateLayoutPresetSavePayload(input: unknown): { workspaceId: string;
       name: ensureString(rawInput.name, 'name'),
       selectedRuntimeIds: ensureStringArray(rawInput.selectedRuntimeIds, 'selectedRuntimeIds')
     }
+  }
+}
+
+function validateGithubWorkspaceBinding(input: unknown): WorkspaceRepoBindingUpsertInput {
+  const object = ensureObject(input, 'github.workspaceRepo.bind payload must be an object.')
+  const accessMode = ensureString(object.accessMode, 'accessMode')
+  if (accessMode !== 'read' && accessMode !== 'write') {
+    throw new AppError({
+      category: 'ValidationError',
+      userMessage: 'Field "accessMode" must be read or write.'
+    })
+  }
+
+  return {
+    workspaceId: ensureString(object.workspaceId, 'workspaceId'),
+    installationId: ensureNumber(object.installationId, 'installationId'),
+    owner: ensureString(object.owner, 'owner'),
+    repo: ensureString(object.repo, 'repo'),
+    accessMode
+  }
+}
+
+function validateGithubWorkspaceBindingDelete(input: unknown): WorkspaceRepoBindingDeleteInput {
+  const object = ensureObject(input, 'github.workspaceRepo.unbind payload must be an object.')
+  return {
+    workspaceId: ensureString(object.workspaceId, 'workspaceId'),
+    owner: ensureString(object.owner, 'owner'),
+    repo: ensureString(object.repo, 'repo')
+  }
+}
+
+function validateGithubRepoTokenInput(input: unknown): GitHubRepoTokenInput {
+  const object = ensureObject(input, 'github.auth.tokenForRepo payload must be an object.')
+  return {
+    workspaceId: ensureString(object.workspaceId, 'workspaceId'),
+    owner: ensureString(object.owner, 'owner'),
+    repo: ensureString(object.repo, 'repo')
   }
 }
 
@@ -206,13 +259,34 @@ export function registerBackendIpc(): BackendContext {
   const settingsRepository = new SettingsRepository(database)
   const logsRepository = new LogsRepository(database)
   const mcpRepository = new McpToolRepository(database)
+  const githubRepository = new GitHubRepository(database)
 
-  const runtime = new RuntimeAdapterDockerCli(new NodeCommandRunner())
+  const githubCliSourceDir = (() => {
+    const candidates = [
+      join(process.resourcesPath, 'tools', 'aib_github_cli'),
+      join(app.getAppPath(), 'tools', 'aib_github_cli'),
+      join(app.getAppPath(), '..', 'tools', 'aib_github_cli'),
+      join(app.getAppPath(), '..', '..', 'tools', 'aib_github_cli'),
+      join(process.cwd(), 'tools', 'aib_github_cli')
+    ]
+
+    const resolved = candidates.find((candidate) => existsSync(candidate))
+    if (resolved) {
+      return resolved
+    }
+
+    return candidates[candidates.length - 1]
+  })()
+
+  const runtime = new RuntimeAdapterDockerCli(new NodeCommandRunner(), {
+    githubCliSourceDir
+  })
   const logging = new LoggingModule(logsRepository)
   const vscodeConnector = new VSCodeConnector()
   const shellConnector = new ShellConnector()
   const portPolicyService = new PortPolicyService(workspaceRepository)
   const settingsModule = new SettingsModule(settingsRepository, runtime, vscodeConnector)
+  const windowManager = new WindowManager()
   const workspaceModule = new WorkspaceModule(
     workspaceRepository,
     runtime,
@@ -220,11 +294,13 @@ export function registerBackendIpc(): BackendContext {
     vscodeConnector,
     shellConnector,
     settingsRepository,
-    portPolicyService
+    portPolicyService,
+    windowManager
   )
-  const mcpModule = new MCPModule(mcpRepository, new SecretStore(), runtime, logging)
-  const windowManager = new WindowManager()
+  const secretStore = new SecretStore()
+  const mcpModule = new MCPModule(mcpRepository, secretStore, runtime, logging)
   const layoutModule = new LayoutModule(workspaceRepository, windowManager, workspaceModule, logging)
+  const githubModule = new GitHubModule(githubRepository, workspaceRepository, secretStore)
 
   logging.runRetention(30)
 
@@ -270,8 +346,8 @@ export function registerBackendIpc(): BackendContext {
   }))
 
   dispatcher.register('layout.inventory', async (payload) => {
-    const { workspaceId } = validateLayoutWorkspacePayload(payload)
-    return unwrapModuleResult(layoutModule.inventory(workspaceId))
+    const { workspaceId, scope } = validateLayoutWorkspacePayload(payload)
+    return unwrapModuleResult(layoutModule.inventory(workspaceId, scope))
   })
   dispatcher.register('layout.debug.rawWindows', async (payload) => {
     const { workspaceId } = validateLayoutWorkspacePayload(payload)
@@ -293,6 +369,21 @@ export function registerBackendIpc(): BackendContext {
     const { workspaceId, presetId } = validateLayoutPresetPayload(payload)
     return unwrapModuleResult(layoutModule.loadPreset(workspaceId, presetId))
   })
+  dispatcher.register('layout.managedWindows.closeAll', async (payload) => {
+    const { workspaceId } = validateLayoutWorkspacePayload(payload)
+    return unwrapModuleResult(layoutModule.closeAllManagedWindows(workspaceId))
+  })
+  dispatcher.register('github.oauth.start', async () => githubModule.oauthStart())
+  dispatcher.register('github.oauth.poll', async (payload) => githubModule.oauthPoll(ensureString(payload, 'deviceCode')))
+  dispatcher.register('github.oauth.cancel', async (payload) => githubModule.oauthCancel(ensureString(payload, 'deviceCode')))
+  dispatcher.register('github.connect.status', async () => githubModule.connectionStatus())
+  dispatcher.register('github.installations.list', async () => githubModule.listInstallations())
+  dispatcher.register('github.installation.sync', async () => githubModule.syncInstallations())
+  dispatcher.register('github.repos.list', async () => githubModule.listRepos())
+  dispatcher.register('github.workspaceRepo.bind', async (payload) => githubModule.bindWorkspaceRepo(validateGithubWorkspaceBinding(payload)))
+  dispatcher.register('github.workspaceRepo.list', async (payload) => githubModule.listWorkspaceRepos(ensureString(payload, 'workspaceId')))
+  dispatcher.register('github.workspaceRepo.unbind', async (payload) => githubModule.unbindWorkspaceRepo(validateGithubWorkspaceBindingDelete(payload)))
+  dispatcher.register('github.auth.tokenForRepo', async (payload) => githubModule.tokenForRepo(validateGithubRepoTokenInput(payload)))
 
   return {
     workspaceModule,

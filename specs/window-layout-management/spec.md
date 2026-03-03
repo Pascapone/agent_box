@@ -4,8 +4,8 @@ title: Window Layout Manager (Preset-based, Multi-Layout)
 status: draft
 owner: platform-team
 created: 2026-02-28
-updated: 2026-02-28
-version: 2.1.0
+updated: 2026-03-01
+version: 2.2.0
 scope: feature
 tags:
   - product
@@ -161,7 +161,7 @@ Der neue Layout Manager macht Fensterzuordnung sichtbar, speichert mehrere Prese
 
 ### 7.1 IPC-Kanaele (Electron)
 
-- `layout.inventory`: `(workspaceId: string) => Promise<IpcResult<WindowInventoryEntry[]>>`
+- `layout.inventory`: `(workspaceId: string, scope?: "managed" | "all") => Promise<IpcResult<WindowInventoryEntry[]>>`
 - `layout.debug.rawWindows`: `(workspaceId: string) => Promise<IpcResult<RawWindowDebugSnapshot>>`
 - `layout.preset.list`: `(workspaceId: string) => Promise<IpcResult<LayoutPresetSummary[]>>`
 - `layout.preset.save`: `(workspaceId: string, input: SaveLayoutPresetInput) => Promise<IpcResult<LayoutPreset>>`
@@ -251,6 +251,8 @@ interface WorkspaceManagedWindow {
   hwnd?: string;
   startedBy: "connect" | "connectShell";
   trackedAt: string;
+  lastSeenAt: string;
+  state: "active" | "closed" | "stale";
 }
 
 interface LayoutCloseAllResult {
@@ -286,6 +288,5 @@ interface LayoutCloseAllResult {
 
 ## 11. Offene Punkte
 
-- Exakter Persistenzort fuer `WorkspaceManagedWindow` (DB-Tabelle vs. in-memory + recovery) finalisieren.
-- Prozess-/Fenster-Lifecycle fuer VS Code robust definieren (Parent/Child-Process, verzagerte HWND-Verfuegbarkeit).
+- Keine blockierenden offenen Punkte fuer v1. Erweiterungen (z. B. weitere Fenstertypen, auto-refresh per Events) bleiben separat.
 

@@ -4,7 +4,9 @@ import type {
   IpcApi,
   IpcResult,
   BackendDebugInfo,
+  LayoutCloseAllResult,
   LayoutLoadResult,
+  LayoutManagedWindowScope,
   LayoutPresetSummary,
   McpTool,
   RawWindowDebugEntry,
@@ -145,6 +147,22 @@ function normalizeRawDebugSnapshot(raw: unknown): RawWindowDebugSnapshot {
   }
 }
 
+function defaultSelectedRuntimeIds(
+  inventory: WindowInventoryEntry[],
+  scope: LayoutManagedWindowScope
+): Set<string> {
+  if (scope === 'managed') {
+    return new Set(inventory.map((entry) => entry.runtimeId))
+  }
+
+  const managed = inventory.filter((entry) => entry.source === 'managed').map((entry) => entry.runtimeId)
+  if (managed.length > 0) {
+    return new Set(managed)
+  }
+
+  return new Set(inventory.map((entry) => entry.runtimeId))
+}
+
 export function App(): JSX.Element {
   const [currentPage, setCurrentPage] = useState<PageId>('workspaces')
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -188,6 +206,8 @@ export function App(): JSX.Element {
   const [layoutSelectedPresetId, setLayoutSelectedPresetId] = useState<string | null>(null)
   const [layoutSelectedRuntimeIds, setLayoutSelectedRuntimeIds] = useState<Set<string>>(new Set())
   const [layoutLoadResult, setLayoutLoadResult] = useState<LayoutLoadResult | null>(null)
+  const [layoutCloseAllResult, setLayoutCloseAllResult] = useState<LayoutCloseAllResult | null>(null)
+  const [layoutInventoryScope, setLayoutInventoryScope] = useState<LayoutManagedWindowScope>('managed')
 
   const runAction = useCallback(async (action: () => Promise<void>, options?: { busyMessage?: string }) => {
     try {
@@ -467,10 +487,14 @@ export function App(): JSX.Element {
     })
   }
 
-  const refreshLayoutManagerData = useCallback(async (workspaceId: string, preferredPresetId?: string | null) => {
+  const refreshLayoutManagerData = useCallback(async (
+    workspaceId: string,
+    options?: { preferredPresetId?: string | null; scope?: LayoutManagedWindowScope }
+  ) => {
+    const scope = options?.scope ?? 'managed'
     const [presetResult, inventoryResult, rawDebugResult] = await Promise.all([
       unwrap(await getApi().layout.listPresets(workspaceId)),
-      unwrap(await getApi().layout.inventory(workspaceId)),
+      unwrap(await getApi().layout.inventory(workspaceId, scope)),
       unwrap(await getApi().layout.debugRawWindows(workspaceId))
     ])
 
@@ -491,12 +515,13 @@ export function App(): JSX.Element {
       setLayoutBackendInfo(null)
     }
 
-    const selected = preferredPresetId && presets.some((preset) => preset.id === preferredPresetId)
+    const preferredPresetId = options?.preferredPresetId
+    const selectedPresetId = preferredPresetId && presets.some((preset) => preset.id === preferredPresetId)
       ? preferredPresetId
       : (presets[0]?.id ?? null)
-    setLayoutSelectedPresetId(selected)
-    setLayoutPresetName(selected ? (presets.find((preset) => preset.id === selected)?.name ?? '') : '')
-    return { presets, inventory, rawDebug, selectedPresetId: selected }
+    setLayoutSelectedPresetId(selectedPresetId)
+    setLayoutPresetName(selectedPresetId ? (presets.find((preset) => preset.id === selectedPresetId)?.name ?? '') : '')
+    return { presets, inventory, rawDebug, selectedPresetId, scope }
   }, [])
 
   const openLayoutManager = (workspaceId: string) => {
@@ -507,10 +532,12 @@ export function App(): JSX.Element {
     }
 
     void runAction(async () => {
-      const data = await refreshLayoutManagerData(workspaceId)
+      const data = await refreshLayoutManagerData(workspaceId, { scope: 'managed' })
       setLayoutWorkspace({ id: workspace.id, name: workspace.name })
-      setLayoutSelectedRuntimeIds(new Set(data.inventory.map((entry) => entry.runtimeId)))
+      setLayoutInventoryScope(data.scope)
+      setLayoutSelectedRuntimeIds(defaultSelectedRuntimeIds(data.inventory, data.scope))
       setLayoutLoadResult(null)
+      setLayoutCloseAllResult(null)
       setLayoutShowRawDebug(false)
       setLayoutOpen(true)
     }, { busyMessage: 'LOADING LAYOUT MANAGER' })
@@ -529,6 +556,8 @@ export function App(): JSX.Element {
     setLayoutSelectedPresetId(null)
     setLayoutSelectedRuntimeIds(new Set())
     setLayoutLoadResult(null)
+    setLayoutCloseAllResult(null)
+    setLayoutInventoryScope('managed')
   }
 
   const refreshOpenLayoutManager = () => {
@@ -536,7 +565,10 @@ export function App(): JSX.Element {
       return
     }
     void runAction(async () => {
-      const data = await refreshLayoutManagerData(layoutWorkspace.id, layoutSelectedPresetId)
+      const data = await refreshLayoutManagerData(layoutWorkspace.id, {
+        preferredPresetId: layoutSelectedPresetId,
+        scope: layoutInventoryScope
+      })
       setLayoutSelectedRuntimeIds((current) => {
         const stillValid = new Set<string>()
         for (const runtimeId of current) {
@@ -545,10 +577,27 @@ export function App(): JSX.Element {
           }
         }
         if (stillValid.size === 0) {
-          return new Set(data.inventory.map((entry) => entry.runtimeId))
+          return defaultSelectedRuntimeIds(data.inventory, data.scope)
         }
         return stillValid
       })
+    })
+  }
+
+  const changeLayoutInventoryScope = (scope: LayoutManagedWindowScope) => {
+    if (!layoutWorkspace || layoutInventoryScope === scope) {
+      return
+    }
+
+    void runAction(async () => {
+      const data = await refreshLayoutManagerData(layoutWorkspace.id, {
+        preferredPresetId: layoutSelectedPresetId,
+        scope
+      })
+      setLayoutInventoryScope(scope)
+      setLayoutSelectedRuntimeIds(defaultSelectedRuntimeIds(data.inventory, scope))
+      setLayoutLoadResult(null)
+      setLayoutCloseAllResult(null)
     })
   }
 
@@ -584,7 +633,12 @@ export function App(): JSX.Element {
         selectedRuntimeIds: Array.from(layoutSelectedRuntimeIds)
       }))
 
-      await refreshLayoutManagerData(layoutWorkspace.id, saved.id)
+      setLayoutCloseAllResult(null)
+      setLayoutLoadResult(null)
+      await refreshLayoutManagerData(layoutWorkspace.id, {
+        preferredPresetId: saved.id,
+        scope: layoutInventoryScope
+      })
       await refreshWorkspaces()
     })
   }
@@ -597,7 +651,11 @@ export function App(): JSX.Element {
     void runAction(async () => {
       unwrap(await getApi().layout.deletePreset(layoutWorkspace.id, layoutSelectedPresetId))
       setLayoutLoadResult(null)
-      await refreshLayoutManagerData(layoutWorkspace.id, null)
+      setLayoutCloseAllResult(null)
+      await refreshLayoutManagerData(layoutWorkspace.id, {
+        preferredPresetId: null,
+        scope: layoutInventoryScope
+      })
       await refreshWorkspaces()
     })
   }
@@ -610,9 +668,30 @@ export function App(): JSX.Element {
     void runAction(async () => {
       const result = unwrap(await getApi().layout.loadPreset(layoutWorkspace.id, layoutSelectedPresetId))
       setLayoutLoadResult(result)
-      await refreshLayoutManagerData(layoutWorkspace.id, layoutSelectedPresetId)
+      setLayoutCloseAllResult(null)
+      await refreshLayoutManagerData(layoutWorkspace.id, {
+        preferredPresetId: layoutSelectedPresetId,
+        scope: layoutInventoryScope
+      })
       await refreshWorkspaces()
     }, { busyMessage: 'APPLYING WINDOW LAYOUT' })
+  }
+
+  const closeAllManagedWindows = () => {
+    if (!layoutWorkspace) {
+      return
+    }
+
+    void runAction(async () => {
+      const result = unwrap(await getApi().layout.closeAllManaged(layoutWorkspace.id))
+      setLayoutCloseAllResult(result)
+      setLayoutLoadResult(null)
+      await refreshLayoutManagerData(layoutWorkspace.id, {
+        preferredPresetId: layoutSelectedPresetId,
+        scope: layoutInventoryScope
+      })
+      await refreshWorkspaces()
+    }, { busyMessage: 'CLOSING MANAGED WINDOWS' })
   }
 
   const renderPage = () => {
@@ -858,6 +937,13 @@ export function App(): JSX.Element {
                   >
                     Load
                   </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={closeAllManagedWindows}
+                  >
+                    Close All Managed
+                  </Button>
                 </div>
                 {layoutLoadResult && (
                   <div className="border border-border rounded p-3 space-y-1 bg-elevated/40">
@@ -874,11 +960,47 @@ export function App(): JSX.Element {
                     ))}
                   </div>
                 )}
+                {layoutCloseAllResult && (
+                  <div className="border border-border rounded p-3 space-y-1 bg-elevated/40">
+                    <p className="text-xs font-mono text-slate-300">
+                      Close Managed Result: {layoutCloseAllResult.results.length} window(s)
+                    </p>
+                    {layoutCloseAllResult.results.map((result) => (
+                      <p
+                        key={`close-${result.runtimeId}`}
+                        className={`text-xs font-mono ${result.status === 'failed' ? 'text-error' : result.status === 'not_found' ? 'text-warning' : 'text-primary'}`}
+                      >
+                        {result.runtimeId} :: {result.status}{result.reason ? ` (${result.reason})` : ''}
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-mono text-slate-400 uppercase tracking-wider">
+                    Inventory Scope
+                  </p>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant={layoutInventoryScope === 'managed' ? 'primary' : 'secondary'}
+                      size="sm"
+                      onClick={() => changeLayoutInventoryScope('managed')}
+                    >
+                      Managed only
+                    </Button>
+                    <Button
+                      variant={layoutInventoryScope === 'all' ? 'primary' : 'secondary'}
+                      size="sm"
+                      onClick={() => changeLayoutInventoryScope('all')}
+                    >
+                      All discovered
+                    </Button>
+                  </div>
+                </div>
                 <p className="text-xs font-mono text-slate-400 uppercase tracking-wider">
-                  Window Inventory ({layoutInventory.length})
+                  Window Inventory ({layoutInventory.length}) [{layoutInventoryScope}]
                 </p>
                 <p className="text-xs font-mono text-slate-500">
                   Raw windows snapshot: {layoutRawDebug.length}
@@ -909,7 +1031,13 @@ export function App(): JSX.Element {
                         className="mt-0.5"
                       />
                       <span className="flex-1">
-                        <span className="text-slate-100">{entry.kind}</span> :: {entry.title ?? entry.runtimeId}
+                        <span className="text-slate-100">{entry.kind}</span>
+                        {' '}
+                        <span className={entry.source === 'managed' ? 'text-primary' : 'text-slate-500'}>
+                          [{entry.source ?? 'discovered'}]
+                        </span>
+                        {' :: '}
+                        {entry.title ?? entry.runtimeId}
                         <br />
                         <span className="text-slate-400">
                           {entry.bounds.left},{entry.bounds.top} {entry.bounds.width}x{entry.bounds.height}

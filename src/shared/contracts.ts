@@ -42,6 +42,7 @@ export interface WindowBounds {
 }
 
 export type WindowKind = 'vscode' | 'shell'
+export type LayoutManagedWindowScope = 'managed' | 'all'
 
 export interface LayoutSlot {
   slotId: string
@@ -75,6 +76,19 @@ export interface WindowInventoryEntry {
   hwnd?: string
   title?: string
   bounds: WindowBounds
+  source?: 'managed' | 'discovered'
+}
+
+export interface WorkspaceManagedWindow {
+  workspaceId: string
+  runtimeId: string
+  kind: WindowKind
+  pid?: number
+  hwnd?: string
+  startedBy: 'connect' | 'connectShell'
+  trackedAt: string
+  lastSeenAt: string
+  state: 'active' | 'closed' | 'stale'
 }
 
 export interface RawWindowDebugEntry {
@@ -133,6 +147,15 @@ export interface LayoutLoadResult {
   }
 }
 
+export interface LayoutCloseAllResult {
+  workspaceId: string
+  results: Array<{
+    runtimeId: string
+    status: 'closed' | 'not_found' | 'failed'
+    reason?: string
+  }>
+}
+
 export interface Workspace {
   id: string
   name: string
@@ -178,6 +201,86 @@ export interface SettingsUpdateInput {
   vscodeAutoDetect?: boolean
   defaultBaseImage?: string
   defaultWorkspacePath?: string
+}
+
+export type GitAccessMode = 'read' | 'write'
+
+export interface GitHubOAuthStartResult {
+  deviceCode: string
+  userCode: string
+  verificationUri: string
+  expiresIn: number
+  interval: number
+}
+
+export interface GitHubOAuthPollResult {
+  status: 'pending' | 'authorized' | 'expired' | 'denied'
+  connected?: boolean
+}
+
+export interface GitHubOAuthConnectionStatus {
+  connected: boolean
+  authMode?: 'github_app_oauth'
+  login?: string
+  installationsCount?: number
+  scope?: string
+  tokenType?: string
+  expiresAt?: string
+}
+
+export interface GitHubInstallationSummary {
+  installationId: number
+  accountLogin: string
+  repositorySelection: 'all' | 'selected'
+}
+
+export interface GitHubRepoSummary {
+  installationId: number
+  repositoryId: number
+  owner: string
+  name: string
+  fullName: string
+  private: boolean
+  defaultBranch: string
+}
+
+export interface WorkspaceRepoBinding {
+  id: string
+  workspaceId: string
+  installationId: number
+  owner: string
+  repo: string
+  accessMode: GitAccessMode
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WorkspaceRepoBindingUpsertInput {
+  workspaceId: string
+  installationId: number
+  owner: string
+  repo: string
+  accessMode: GitAccessMode
+}
+
+export interface WorkspaceRepoBindingDeleteInput {
+  workspaceId: string
+  owner: string
+  repo: string
+}
+
+export interface GitHubRepoTokenInput {
+  workspaceId: string
+  owner: string
+  repo: string
+}
+
+export interface GitHubRepoToken {
+  owner: string
+  repo: string
+  accessMode: GitAccessMode
+  token: string
+  expiresAt: string
 }
 
 export interface DockerHealth {
@@ -252,6 +355,18 @@ export type IpcChannel =
   | 'layout.preset.save'
   | 'layout.preset.delete'
   | 'layout.preset.load'
+  | 'layout.managedWindows.closeAll'
+  | 'github.oauth.start'
+  | 'github.oauth.poll'
+  | 'github.oauth.cancel'
+  | 'github.connect.status'
+  | 'github.installations.list'
+  | 'github.installation.sync'
+  | 'github.repos.list'
+  | 'github.workspaceRepo.bind'
+  | 'github.workspaceRepo.list'
+  | 'github.workspaceRepo.unbind'
+  | 'github.auth.tokenForRepo'
 
 export interface IpcApi {
   workspace: {
@@ -287,11 +402,25 @@ export interface IpcApi {
     backendInfo: () => Promise<IpcResult<BackendDebugInfo>>
   }
   layout: {
-    inventory: (workspaceId: string) => Promise<IpcResult<WindowInventoryEntry[]>>
+    inventory: (workspaceId: string, scope?: LayoutManagedWindowScope) => Promise<IpcResult<WindowInventoryEntry[]>>
     debugRawWindows: (workspaceId: string) => Promise<IpcResult<RawWindowDebugSnapshot>>
     listPresets: (workspaceId: string) => Promise<IpcResult<LayoutPresetSummary[]>>
     savePreset: (workspaceId: string, input: SaveLayoutPresetInput) => Promise<IpcResult<LayoutPreset>>
     deletePreset: (workspaceId: string, presetId: string) => Promise<IpcResult<{ presetId: string }>>
     loadPreset: (workspaceId: string, presetId: string) => Promise<IpcResult<LayoutLoadResult>>
+    closeAllManaged: (workspaceId: string) => Promise<IpcResult<LayoutCloseAllResult>>
+  }
+  github: {
+    oauthStart: () => Promise<IpcResult<GitHubOAuthStartResult>>
+    oauthPoll: (deviceCode: string) => Promise<IpcResult<GitHubOAuthPollResult>>
+    oauthCancel: (deviceCode: string) => Promise<IpcResult<{ canceled: boolean }>>
+    connectStatus: () => Promise<IpcResult<GitHubOAuthConnectionStatus>>
+    listInstallations: () => Promise<IpcResult<GitHubInstallationSummary[]>>
+    syncInstallations: () => Promise<IpcResult<{ synced: boolean; installationsCount: number }>>
+    listRepos: () => Promise<IpcResult<GitHubRepoSummary[]>>
+    bindWorkspaceRepo: (input: WorkspaceRepoBindingUpsertInput) => Promise<IpcResult<WorkspaceRepoBinding>>
+    listWorkspaceRepos: (workspaceId: string) => Promise<IpcResult<WorkspaceRepoBinding[]>>
+    unbindWorkspaceRepo: (input: WorkspaceRepoBindingDeleteInput) => Promise<IpcResult<{ removed: boolean }>>
+    tokenForRepo: (input: GitHubRepoTokenInput) => Promise<IpcResult<GitHubRepoToken>>
   }
 }

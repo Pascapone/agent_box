@@ -199,4 +199,160 @@ describe('LayoutModule Unit Tests', () => {
     assert.strictEqual(result.ok, true)
     assert.strictEqual(inventoryCall >= 2, true)
   })
+
+  test('inventory supports managed scope and source tagging', async () => {
+    const workspace: WorkspaceRecord = {
+      id: 'ws-4',
+      name: 'WorkspaceFour',
+      description: null,
+      baseImage: 'ubuntu',
+      status: 'running',
+      containerName: 'aib-workspace-four',
+      volumeName: 'vol-4',
+      mcpTools: [],
+      ports: [],
+      layoutPresetLegacy: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      lastStartedAt: new Date().toISOString()
+    }
+
+    const repo = {
+      getById: mock.fn(() => workspace),
+      listManagedWindows: mock.fn(() => [
+        {
+          id: 'mw-1',
+          workspaceId: 'ws-4',
+          runtimeId: 'pid:1#hwnd:100',
+          kind: 'shell',
+          pid: 1,
+          hwnd: '100',
+          startedBy: 'connectShell',
+          trackedAt: new Date().toISOString(),
+          lastSeenAt: new Date().toISOString(),
+          state: 'active'
+        }
+      ]),
+      touchManagedWindows: mock.fn(() => undefined),
+      markMissingManagedWindowsStale: mock.fn(() => undefined)
+    } as any
+
+    const inventory = [
+      {
+        runtimeId: 'pid:1#hwnd:100',
+        kind: 'shell',
+        pid: 1,
+        hwnd: '100',
+        title: 'Workspace: WorkspaceFour',
+        bounds: { left: 0, top: 0, width: 200, height: 200 }
+      },
+      {
+        runtimeId: 'pid:2#hwnd:200',
+        kind: 'vscode',
+        pid: 2,
+        hwnd: '200',
+        title: 'Other - Visual Studio Code',
+        bounds: { left: 10, top: 10, width: 300, height: 300 }
+      }
+    ]
+
+    const module = new LayoutModule(repo, {
+      getInventory: mock.fn(async () => inventory),
+      applyBounds: mock.fn(async () => undefined)
+    } as any, {} as any)
+
+    const managedOnly = await module.inventory('ws-4', 'managed')
+    assert.strictEqual(managedOnly.ok, true)
+    if (managedOnly.ok) {
+      assert.strictEqual(managedOnly.data.length, 1)
+      assert.strictEqual(managedOnly.data[0].runtimeId, 'pid:1#hwnd:100')
+      assert.strictEqual(managedOnly.data[0].source, 'managed')
+    }
+
+    const all = await module.inventory('ws-4', 'all')
+    assert.strictEqual(all.ok, true)
+    if (all.ok) {
+      assert.strictEqual(all.data.length, 2)
+      const discovered = all.data.find((entry) => entry.runtimeId === 'pid:2#hwnd:200')
+      assert.strictEqual(discovered?.source, 'discovered')
+    }
+  })
+
+  test('closeAllManagedWindows reports per-window result and updates closed states', async () => {
+    const workspace: WorkspaceRecord = {
+      id: 'ws-5',
+      name: 'WorkspaceFive',
+      description: null,
+      baseImage: 'ubuntu',
+      status: 'running',
+      containerName: 'aib-workspace-five',
+      volumeName: 'vol-5',
+      mcpTools: [],
+      ports: [],
+      layoutPresetLegacy: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      lastStartedAt: new Date().toISOString()
+    }
+
+    const repo = {
+      getById: mock.fn(() => workspace),
+      listManagedWindows: mock.fn(() => [
+        {
+          id: 'mw-1',
+          workspaceId: 'ws-5',
+          runtimeId: 'pid:11#hwnd:111',
+          kind: 'shell',
+          pid: 11,
+          hwnd: '111',
+          startedBy: 'connectShell',
+          trackedAt: new Date().toISOString(),
+          lastSeenAt: new Date().toISOString(),
+          state: 'active'
+        },
+        {
+          id: 'mw-2',
+          workspaceId: 'ws-5',
+          runtimeId: 'pid:22#hwnd:222',
+          kind: 'vscode',
+          pid: 22,
+          hwnd: '222',
+          startedBy: 'connect',
+          trackedAt: new Date().toISOString(),
+          lastSeenAt: new Date().toISOString(),
+          state: 'stale'
+        }
+      ]),
+      setManagedWindowsState: mock.fn(() => undefined)
+    } as any
+
+    const module = new LayoutModule(repo, {
+      getInventory: mock.fn(async () => [{
+        runtimeId: 'pid:11#hwnd:111',
+        kind: 'shell',
+        pid: 11,
+        hwnd: '111',
+        title: 'Workspace: WorkspaceFive',
+        bounds: { left: 0, top: 0, width: 200, height: 200 }
+      }]),
+      closeWindows: mock.fn(async () => [
+        { runtimeId: 'pid:11#hwnd:111', status: 'closed' },
+        { runtimeId: 'pid:22#hwnd:222', status: 'not_found' }
+      ]),
+      applyBounds: mock.fn(async () => undefined)
+    } as any, {} as any)
+
+    const result = await module.closeAllManagedWindows('ws-5')
+    assert.strictEqual(result.ok, true)
+    if (result.ok) {
+      assert.strictEqual(result.data.workspaceId, 'ws-5')
+      assert.strictEqual(result.data.results.length, 2)
+    }
+
+    assert.strictEqual(repo.setManagedWindowsState.mock.calls.length, 1)
+    const args = repo.setManagedWindowsState.mock.calls[0].arguments
+    assert.strictEqual(args[0], 'ws-5')
+    assert.deepStrictEqual(args[1], ['pid:11#hwnd:111', 'pid:22#hwnd:222'])
+    assert.strictEqual(args[2], 'closed')
+  })
 })

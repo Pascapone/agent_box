@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import type { WorkspacePortMapping, WorkspacePortProtocol } from '../../../shared/contracts'
-import type { LayoutPresetRecord, WorkspacePortRecord, WorkspaceRecord } from './types'
+import type { WindowKind, WorkspacePortMapping, WorkspacePortProtocol } from '../../../shared/contracts'
+import type { LayoutPresetRecord, ManagedWindowRecord, WorkspacePortRecord, WorkspaceRecord } from './types'
 
 interface WorkspaceInsert {
   id: string
@@ -20,6 +20,15 @@ interface LayoutPresetUpsertInput {
   presetId?: string
   name: string
   slotsJson: string
+}
+
+interface ManagedWindowUpsertInput {
+  workspaceId: string
+  runtimeId: string
+  kind: WindowKind
+  pid?: number
+  hwnd?: string
+  startedBy: 'connect' | 'connectShell'
 }
 
 export class WorkspaceRepository {
@@ -220,6 +229,129 @@ export class WorkspaceRepository {
     this.db.prepare('UPDATE workspaces SET layout_preset_json = NULL WHERE id = ?').run(workspaceId)
   }
 
+  upsertManagedWindow(input: ManagedWindowUpsertInput): ManagedWindowRecord {
+    const now = new Date().toISOString()
+    const existing = this.db
+      .prepare(
+        `SELECT id
+         FROM workspace_managed_windows
+         WHERE workspace_id = ? AND runtime_id = ?`
+      )
+      .get(input.workspaceId, input.runtimeId) as { id: string } | undefined
+
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE workspace_managed_windows
+           SET kind = ?, pid = ?, hwnd = ?, started_by = ?, last_seen_at = ?, state = 'active'
+           WHERE id = ?`
+        )
+        .run(input.kind, input.pid ?? null, input.hwnd ?? null, input.startedBy, now, existing.id)
+
+      return this.getManagedWindowById(existing.id) as ManagedWindowRecord
+    }
+
+    const id = randomUUID()
+    this.db
+      .prepare(
+        `INSERT INTO workspace_managed_windows
+         (id, workspace_id, runtime_id, kind, pid, hwnd, started_by, tracked_at, last_seen_at, state)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
+      )
+      .run(
+        id,
+        input.workspaceId,
+        input.runtimeId,
+        input.kind,
+        input.pid ?? null,
+        input.hwnd ?? null,
+        input.startedBy,
+        now,
+        now
+      )
+
+    return this.getManagedWindowById(id) as ManagedWindowRecord
+  }
+
+  listManagedWindows(
+    workspaceId: string,
+    states: Array<'active' | 'closed' | 'stale'> = ['active']
+  ): ManagedWindowRecord[] {
+    if (states.length === 0) {
+      return []
+    }
+
+    const placeholders = states.map(() => '?').join(',')
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM workspace_managed_windows
+         WHERE workspace_id = ? AND state IN (${placeholders})
+         ORDER BY tracked_at DESC`
+      )
+      .all(workspaceId, ...states) as Record<string, unknown>[]
+
+    return rows.map((row) => this.mapManagedWindow(row))
+  }
+
+  touchManagedWindows(workspaceId: string, runtimeIds: string[]): void {
+    if (runtimeIds.length === 0) {
+      return
+    }
+
+    const now = new Date().toISOString()
+    const placeholders = runtimeIds.map(() => '?').join(',')
+    this.db
+      .prepare(
+        `UPDATE workspace_managed_windows
+         SET last_seen_at = ?, state = 'active'
+         WHERE workspace_id = ? AND runtime_id IN (${placeholders})`
+      )
+      .run(now, workspaceId, ...runtimeIds)
+  }
+
+  setManagedWindowsState(
+    workspaceId: string,
+    runtimeIds: string[],
+    state: 'active' | 'closed' | 'stale'
+  ): void {
+    if (runtimeIds.length === 0) {
+      return
+    }
+
+    const now = new Date().toISOString()
+    const placeholders = runtimeIds.map(() => '?').join(',')
+    this.db
+      .prepare(
+        `UPDATE workspace_managed_windows
+         SET state = ?, last_seen_at = ?
+         WHERE workspace_id = ? AND runtime_id IN (${placeholders})`
+      )
+      .run(state, now, workspaceId, ...runtimeIds)
+  }
+
+  markMissingManagedWindowsStale(workspaceId: string, visibleRuntimeIds: string[]): void {
+    const now = new Date().toISOString()
+    if (visibleRuntimeIds.length === 0) {
+      this.db
+        .prepare(
+          `UPDATE workspace_managed_windows
+           SET state = 'stale', last_seen_at = ?
+           WHERE workspace_id = ? AND state = 'active'`
+        )
+        .run(now, workspaceId)
+      return
+    }
+
+    const placeholders = visibleRuntimeIds.map(() => '?').join(',')
+    this.db
+      .prepare(
+        `UPDATE workspace_managed_windows
+         SET state = 'stale', last_seen_at = ?
+         WHERE workspace_id = ? AND state = 'active' AND runtime_id NOT IN (${placeholders})`
+      )
+      .run(now, workspaceId, ...visibleRuntimeIds)
+  }
+
   remove(id: string): void {
     this.db.prepare('DELETE FROM workspaces WHERE id = ?').run(id)
   }
@@ -275,6 +407,39 @@ export class WorkspaceRepository {
       slotsJson: String(row.slots_json),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at)
+    }
+  }
+
+  private getManagedWindowById(id: string): ManagedWindowRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM workspace_managed_windows WHERE id = ?')
+      .get(id) as Record<string, unknown> | undefined
+
+    if (!row) {
+      return null
+    }
+
+    return this.mapManagedWindow(row)
+  }
+
+  private mapManagedWindow(row: Record<string, unknown>): ManagedWindowRecord {
+    const stateRaw = String(row.state)
+    const state: ManagedWindowRecord['state'] =
+      stateRaw === 'active' || stateRaw === 'closed' || stateRaw === 'stale'
+        ? stateRaw
+        : 'stale'
+
+    return {
+      id: String(row.id),
+      workspaceId: String(row.workspace_id),
+      runtimeId: String(row.runtime_id),
+      kind: row.kind as WindowKind,
+      pid: row.pid === null || row.pid === undefined ? null : Number(row.pid),
+      hwnd: row.hwnd === null || row.hwnd === undefined ? null : String(row.hwnd),
+      startedBy: row.started_by as ManagedWindowRecord['startedBy'],
+      trackedAt: String(row.tracked_at),
+      lastSeenAt: String(row.last_seen_at),
+      state
     }
   }
 
