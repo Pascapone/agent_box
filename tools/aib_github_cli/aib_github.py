@@ -10,9 +10,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+import shutil
 
 from textual import on
 from textual.app import App, ComposeResult
@@ -26,6 +28,14 @@ BINDINGS_PATH = Path.home() / ".aib-github" / "bindings.json"
 
 GITHUB_API_BASE = "https://api.github.com"
 GITHUB_OAUTH_BASE = "https://github.com"
+
+
+class GitHubApiError(RuntimeError):
+    def __init__(self, code: int, path: str, detail: str):
+        super().__init__(f"GitHub API {code} at {path}: {detail[:400]}")
+        self.code = code
+        self.path = path
+        self.detail = detail
 
 
 @dataclass
@@ -225,8 +235,9 @@ def create_app_jwt() -> str:
         key_file.write(pem)
         key_path = key_file.name
     try:
+        openssl_bin = resolve_openssl_binary()
         proc = subprocess.run(
-            ["openssl", "dgst", "-sha256", "-sign", key_path, "-binary"],
+            [openssl_bin, "dgst", "-sha256", "-sign", key_path, "-binary"],
             input=signing_input.encode("utf-8"),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -243,15 +254,30 @@ def create_app_jwt() -> str:
             pass
 
 
+def resolve_openssl_binary() -> str:
+    direct = shutil.which("openssl")
+    if direct:
+        return direct
+    candidates = [
+        r"C:\Program Files\Git\usr\bin\openssl.exe",
+        r"C:\Program Files\Git\mingw64\bin\openssl.exe",
+        r"C:\Program Files\OpenSSL-Win64\bin\openssl.exe",
+        r"C:\Program Files (x86)\OpenSSL-Win32\bin\openssl.exe",
+    ]
+    for candidate in candidates:
+        if Path(candidate).exists():
+            return candidate
+    raise RuntimeError(
+        "OpenSSL binary not found. Install OpenSSL or Git for Windows, or add openssl to PATH."
+    )
+
+
 def issue_installation_token(binding: Dict[str, object]) -> str:
     installation_id = binding.get("installationId")
     if not isinstance(installation_id, int) or installation_id <= 0:
-        return require_access_token()
-
-    app_id = os.getenv("AIB_GITHUB_APP_ID", "").strip()
-    private_key = os.getenv("AIB_GITHUB_APP_PRIVATE_KEY_PEM", "").strip()
-    if not app_id or not private_key:
-        return require_access_token()
+        raise RuntimeError(
+            "Legacy binding without installationId detected. Run `aib-github select --rebind`."
+        )
 
     owner = str(binding["owner"])
     repo = str(binding["repo"])
@@ -265,6 +291,7 @@ def issue_installation_token(binding: Dict[str, object]) -> str:
             "repositories": [repo],
             "permissions": {
                 "contents": "write" if access_mode == "write" else "read",
+                "pull_requests": "write" if access_mode == "write" else "read",
             },
         },
     )
@@ -274,6 +301,82 @@ def issue_installation_token(binding: Dict[str, object]) -> str:
             f"Installation token could not be created for {owner}/{repo} (installation {installation_id})."
         )
     return token
+
+
+def list_app_installations() -> List[Dict[str, object]]:
+    app_jwt = create_app_jwt()
+    installations: List[Dict[str, object]] = []
+    page = 1
+    while True:
+        data, response_headers = github_request(
+            "GET",
+            f"/app/installations?per_page=100&page={page}",
+            app_jwt,
+        )
+        items = data.get("installations", data.get("items", data))
+        if isinstance(items, list):
+            installations.extend([entry for entry in items if isinstance(entry, dict)])
+
+        link = response_headers.get("Link", "")
+        if 'rel="next"' not in link:
+            break
+        page += 1
+    return installations
+
+
+def list_installation_repos_for_app() -> List[Dict[str, object]]:
+    repos: List[Dict[str, object]] = []
+    for installation in list_app_installations():
+        installation_id = installation.get("id")
+        if not isinstance(installation_id, int) or installation_id <= 0:
+            continue
+        token_response, _ = github_request(
+            "POST",
+            f"/app/installations/{installation_id}/access_tokens",
+            create_app_jwt(),
+            {"permissions": {"contents": "read"}},
+        )
+        installation_token = str(token_response.get("token", "")).strip()
+        if not installation_token:
+            continue
+
+        page = 1
+        while True:
+            data, response_headers = github_request(
+                "GET",
+                f"/installation/repositories?per_page=100&page={page}",
+                installation_token,
+            )
+            items = data.get("repositories", [])
+            if isinstance(items, list):
+                for repo in items:
+                    if isinstance(repo, dict):
+                        enriched = dict(repo)
+                        enriched["installationId"] = installation_id
+                        repos.append(enriched)
+
+            link = response_headers.get("Link", "")
+            if 'rel="next"' not in link:
+                break
+            page += 1
+
+    return repos
+
+
+def resolve_install_url() -> str:
+    explicit_url = os.getenv("AIB_GITHUB_APP_INSTALL_URL", "").strip()
+    if explicit_url:
+        return explicit_url
+
+    slug = os.getenv("AIB_GITHUB_APP_SLUG", "").strip()
+    if not slug:
+        app_info, _ = github_request("GET", "/app", create_app_jwt())
+        slug = str(app_info.get("slug", "")).strip()
+    if not slug:
+        raise RuntimeError(
+            "GitHub App slug missing. Set AIB_GITHUB_APP_SLUG or AIB_GITHUB_APP_INSTALL_URL."
+        )
+    return f"https://github.com/apps/{slug}/installations/new"
 
 
 def oauth_post(path: str, payload: Dict[str, str]) -> Dict[str, object]:
@@ -327,7 +430,7 @@ def github_request(
             return result, dict(resp.headers.items())
     except urllib.error.HTTPError as err:
         detail = err.read().decode("utf-8")
-        raise RuntimeError(f"GitHub API {err.code} at {path}: {detail[:400]}")
+        raise GitHubApiError(err.code, path, detail)
 
 
 def require_oauth_client_id(args: argparse.Namespace) -> str:
@@ -516,15 +619,10 @@ def parse_repo_items(raw: object, existing: List[Dict[str, object]]) -> List[Rep
 
 def cmd_select(_args: argparse.Namespace) -> int:
     try:
-        token = require_access_token()
+        raw = list_installation_repos_for_app()
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-
-    try:
-        raw = list_installation_repos_with_token(token)
-    except RuntimeError:
-        raw = list_repos_with_token(token)
     existing = load_bindings()
     repos = parse_repo_items(
         [
@@ -554,17 +652,17 @@ def cmd_select(_args: argparse.Namespace) -> int:
 def cmd_status(_args: argparse.Namespace) -> int:
     config = load_config()
     token = str(config.get("accessToken", "")).strip()
-    if not token:
-        print("disconnected")
-        return 0
-    print("connected")
+    app_ready = bool(os.getenv("AIB_GITHUB_APP_ID", "").strip() and os.getenv("AIB_GITHUB_APP_PRIVATE_KEY_PEM", "").strip())
+    print("connected" if app_ready else "disconnected")
     print(
         json.dumps(
             {
+                "installFirstReady": app_ready,
                 "login": config.get("login"),
                 "scope": config.get("scope"),
                 "tokenType": config.get("tokenType"),
                 "apiBaseUrl": config.get("apiBaseUrl", GITHUB_API_BASE),
+                "oauthConnected": bool(token),
             },
             indent=2,
         )
@@ -574,15 +672,10 @@ def cmd_status(_args: argparse.Namespace) -> int:
 
 def cmd_repos(_args: argparse.Namespace) -> int:
     try:
-        token = require_access_token()
+        repos = list_installation_repos_for_app()
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-
-    try:
-        repos = list_installation_repos_with_token(token)
-    except RuntimeError:
-        repos = list_repos_with_token(token)
     minimal = []
     for repo in repos:
         owner = ((repo.get("owner") or {}).get("login") if isinstance(repo.get("owner"), dict) else "") or ""
@@ -598,6 +691,58 @@ def cmd_repos(_args: argparse.Namespace) -> int:
             }
         )
     print(json.dumps(minimal, indent=2))
+    return 0
+
+
+def cmd_sync(_args: argparse.Namespace) -> int:
+    try:
+        repos = list_installation_repos_for_app()
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    installations = sorted(
+        {
+            int(repo.get("installationId"))
+            for repo in repos
+            if isinstance(repo.get("installationId"), int)
+        }
+    )
+    print(
+        json.dumps(
+            {
+                "synced": True,
+                "installationsCount": len(installations),
+                "reposCount": len(repos),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def cmd_install(_args: argparse.Namespace) -> int:
+    try:
+        install_url = resolve_install_url()
+    except RuntimeError as exc:
+        message = str(exc)
+        if "Missing GitHub App credentials for installation token issuance." in message:
+            message = (
+                "Cannot resolve GitHub App install URL. "
+                "Set AIB_GITHUB_APP_INSTALL_URL or AIB_GITHUB_APP_SLUG in the workspace environment."
+            )
+        print(message, file=sys.stderr)
+        return 1
+
+    print("Open this URL to install the GitHub App and select repositories:")
+    print(install_url)
+    try:
+        if webbrowser.open(install_url):
+            print("Browser open triggered.")
+        else:
+            print("Browser auto-open unavailable in this environment.")
+    except Exception:
+        print("Browser auto-open failed in this environment.")
     return 0
 
 
@@ -624,6 +769,43 @@ def git_url(owner: str, repo: str) -> str:
 def run_git(args: List[str], env: Dict[str, str], cwd: Optional[str] = None) -> int:
     proc = subprocess.run(["git", *args], cwd=cwd, env=env, check=False)
     return int(proc.returncode)
+
+
+def run_git_capture(args: List[str], env: Dict[str, str], cwd: Optional[str] = None) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env=env,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(detail or f"git {' '.join(args)} failed")
+    return (proc.stdout or "").strip()
+
+
+def require_overlord_publish_enabled() -> None:
+    value = os.getenv("AIB_GITHUB_OVERLORD_PUBLISH_V1", "").strip().lower()
+    if value not in {"1", "true", "yes"}:
+        raise RuntimeError(
+            "Overlord publish flow is disabled. Set AIB_GITHUB_OVERLORD_PUBLISH_V1=1."
+        )
+
+
+def read_text_file(path: str) -> str:
+    content = Path(path).read_text(encoding="utf-8").strip()
+    if not content:
+        raise RuntimeError(f"Summary/body file is empty: {path}")
+    return content
+
+
+def normalize_branch_component(value: str, fallback: str) -> str:
+    cleaned = "".join(ch if (ch.isalnum() or ch in "._/-") else "-" for ch in value.strip().lower())
+    cleaned = cleaned.strip("-")
+    return cleaned or fallback
 
 
 def cmd_clone(args: argparse.Namespace) -> int:
@@ -669,6 +851,161 @@ def cmd_push(args: argparse.Namespace) -> int:
     return run_git(["push", remote, branch], env, cwd=cwd)
 
 
+def cmd_publish(args: argparse.Namespace) -> int:
+    require_overlord_publish_enabled()
+    try:
+        binding = find_binding(args.repo)
+        token = issue_installation_token(binding)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    if binding["accessMode"] != "write":
+        print(f"Publish blocked: {args.repo} is bound as read.", file=sys.stderr)
+        return 2
+
+    env = tokenized_env(token)
+    cwd = args.cwd or "."
+    workspace_id = normalize_branch_component(args.workspace_id, "workspace")
+    session_id = normalize_branch_component(args.session, "session")
+    base = args.base.strip()
+    publish_branch = f"overlord/{workspace_id}/{session_id}"
+
+    try:
+        summary = read_text_file(args.summary_file)
+        run_git_capture(["rev-parse", "--is-inside-work-tree"], env, cwd=cwd)
+        run_git_capture(["fetch", "origin", base], env, cwd=cwd)
+        base_sha = run_git_capture(["rev-parse", f"origin/{base}"], env, cwd=cwd)
+        tree_sha = run_git_capture(["rev-parse", "HEAD^{tree}"], env, cwd=cwd)
+        commit_message_body = f"Session: {args.session}\n\n{summary}"
+        commit_sha = run_git_capture(
+            ["commit-tree", tree_sha, "-p", base_sha, "-m", args.title.strip(), "-m", commit_message_body],
+            {
+                **env,
+                "GIT_AUTHOR_NAME": os.getenv("AIB_GITHUB_OVERLORD_AUTHOR_NAME", "overlord[bot]"),
+                "GIT_AUTHOR_EMAIL": os.getenv("AIB_GITHUB_OVERLORD_AUTHOR_EMAIL", "overlord@agent-in-a-box.local"),
+                "GIT_COMMITTER_NAME": os.getenv("AIB_GITHUB_OVERLORD_COMMITTER_NAME", "overlord[bot]"),
+                "GIT_COMMITTER_EMAIL": os.getenv("AIB_GITHUB_OVERLORD_COMMITTER_EMAIL", "overlord@agent-in-a-box.local"),
+            },
+            cwd=cwd,
+        )
+        push_code = run_git(
+            ["push", "origin", f"{commit_sha}:refs/heads/{publish_branch}", "--force"],
+            env,
+            cwd=cwd,
+        )
+        if push_code != 0:
+            return push_code
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    result = {
+        "installationId": binding.get("installationId"),
+        "publishBranch": publish_branch,
+        "commitSha": commit_sha,
+    }
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def cmd_pr(args: argparse.Namespace) -> int:
+    require_overlord_publish_enabled()
+    try:
+        binding = find_binding(args.repo)
+        token = issue_installation_token(binding)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    if binding["accessMode"] != "write":
+        print(f"PR blocked: {args.repo} is bound as read.", file=sys.stderr)
+        return 2
+
+    owner = str(binding["owner"])
+    repo = str(binding["repo"])
+    body = read_text_file(args.body_file)
+    head = args.head.strip()
+    base = args.base.strip()
+    title = args.title.strip()
+
+    try:
+        created, _ = github_request(
+            "POST",
+            f"/repos/{owner}/{repo}/pulls",
+            token,
+            {"title": title, "head": head, "base": base, "body": body},
+        )
+        number = int(created.get("number", 0))
+        html_url = str(created.get("html_url", "")).strip()
+        if number <= 0 or not html_url:
+            raise RuntimeError("GitHub pull request response was incomplete.")
+        print(
+            json.dumps(
+                {
+                    "pullRequestNumber": number,
+                    "pullRequestUrl": html_url,
+                    "state": str(created.get("state", "open")),
+                    "title": str(created.get("title", title)),
+                    "baseBranch": base,
+                    "headBranch": head,
+                },
+                indent=2,
+            )
+        )
+        return 0
+    except GitHubApiError as exc:
+        if exc.code != 422:
+            print(str(exc), file=sys.stderr)
+            return 1
+
+    try:
+        pulls, _ = github_request(
+            "GET",
+            f"/repos/{owner}/{repo}/pulls?state=open&head={owner}:{head}&base={base}",
+            token,
+        )
+        items = pulls.get("items", pulls)
+        if not isinstance(items, list) or not items:
+            print("Pull request could not be created or located for update.", file=sys.stderr)
+            return 1
+        first = items[0]
+        if not isinstance(first, dict):
+            print("Pull request lookup returned invalid data.", file=sys.stderr)
+            return 1
+        number = int(first.get("number", 0))
+        if number <= 0:
+            print("Pull request number missing on update path.", file=sys.stderr)
+            return 1
+        updated, _ = github_request(
+            "PATCH",
+            f"/repos/{owner}/{repo}/pulls/{number}",
+            token,
+            {"title": title, "base": base, "body": body},
+        )
+        html_url = str(updated.get("html_url", "")).strip()
+        if not html_url:
+            print("Updated pull request did not include URL.", file=sys.stderr)
+            return 1
+        print(
+            json.dumps(
+                {
+                    "pullRequestNumber": number,
+                    "pullRequestUrl": html_url,
+                    "state": str(updated.get("state", "open")),
+                    "title": str(updated.get("title", title)),
+                    "baseBranch": base,
+                    "headBranch": head,
+                },
+                indent=2,
+            )
+        )
+        return 0
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
 def cmd_connect_legacy(_args: argparse.Namespace) -> int:
     print("Legacy command removed. Use `aib-github login`.", file=sys.stderr)
     return 1
@@ -691,10 +1028,17 @@ def build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status", help="Show login status.")
     status.set_defaults(func=cmd_status)
 
+    install = sub.add_parser("install", help="Start GitHub App installation flow (Install-First).")
+    install.set_defaults(func=cmd_install)
+
+    sync = sub.add_parser("sync", help="Refresh installation/repository discovery.")
+    sync.set_defaults(func=cmd_sync)
+
     repos = sub.add_parser("repos", help="List accessible repositories.")
     repos.set_defaults(func=cmd_repos)
 
     select = sub.add_parser("select", help="Interactive multi-select + read/write mode per repo.")
+    select.add_argument("--rebind", action="store_true", help="Rebind legacy entries without installationId.")
     select.set_defaults(func=cmd_select)
 
     bindings = sub.add_parser("bindings", help="Show selected repo bindings.")
@@ -716,6 +1060,27 @@ def build_parser() -> argparse.ArgumentParser:
     push.add_argument("--remote")
     push.add_argument("--branch")
     push.set_defaults(func=cmd_push)
+
+    publish = sub.add_parser(
+        "publish",
+        help="Create/push an Overlord squash commit to overlord/<workspaceId>/<sessionId>.",
+    )
+    publish.add_argument("--repo", required=True, help="owner/repo")
+    publish.add_argument("--workspace-id", required=True, help="Workspace identifier")
+    publish.add_argument("--base", required=True, help="Base branch (e.g. main)")
+    publish.add_argument("--session", required=True, help="Session identifier")
+    publish.add_argument("--title", required=True, help="Squash commit title")
+    publish.add_argument("--summary-file", required=True, help="Path to session summary markdown/text")
+    publish.add_argument("--cwd", help="Git repository working directory")
+    publish.set_defaults(func=cmd_publish)
+
+    pr = sub.add_parser("pr", help="Create or update pull request for an Overlord publish branch.")
+    pr.add_argument("--repo", required=True, help="owner/repo")
+    pr.add_argument("--base", required=True, help="Base branch (e.g. main)")
+    pr.add_argument("--head", required=True, help="Head branch (e.g. overlord/<workspace>/<session>)")
+    pr.add_argument("--title", required=True, help="Pull request title")
+    pr.add_argument("--body-file", required=True, help="Path to PR body markdown/text")
+    pr.set_defaults(func=cmd_pr)
 
     connect = sub.add_parser("connect", help="Legacy alias (removed).")
     connect.set_defaults(func=cmd_connect_legacy)

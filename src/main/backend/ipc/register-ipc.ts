@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import type {
   IpcResult,
+  GitHubOverlordPublishInput,
   LayoutManagedWindowScope,
   SaveLayoutPresetInput,
   WorkspaceRepoBindingUpsertInput,
@@ -236,6 +237,39 @@ function validateGithubRepoTokenInput(input: unknown): GitHubRepoTokenInput {
   }
 }
 
+function validateGithubOverlordPublishInput(input: unknown): GitHubOverlordPublishInput {
+  const object = ensureObject(input, 'github.overlord payload must be an object.')
+  const summary = ensureOptionalString(object.summary, 'summary')
+  const reportPath = ensureOptionalString(object.reportPath, 'reportPath')
+  if (!summary && !reportPath) {
+    throw new AppError({
+      category: 'ValidationError',
+      userMessage: 'Either "summary" or "reportPath" must be provided.'
+    })
+  }
+
+  return {
+    workspaceId: ensureString(object.workspaceId, 'workspaceId'),
+    installationId: ensureNumber(object.installationId, 'installationId'),
+    owner: ensureString(object.owner, 'owner'),
+    repo: ensureString(object.repo, 'repo'),
+    baseBranch: ensureString(object.baseBranch, 'baseBranch'),
+    sessionId: ensureString(object.sessionId, 'sessionId'),
+    title: ensureString(object.title, 'title'),
+    summary,
+    reportPath,
+    repoPath: ensureOptionalString(object.repoPath, 'repoPath')
+  }
+}
+
+function validateGithubOverlordStatusInput(input: unknown): { workspaceId: string; sessionId: string } {
+  const object = ensureObject(input, 'github.overlord.publish.status payload must be an object.')
+  return {
+    workspaceId: ensureString(object.workspaceId, 'workspaceId'),
+    sessionId: ensureString(object.sessionId, 'sessionId')
+  }
+}
+
 async function unwrapModuleResult<T>(resultPromise: Promise<IpcResult<T>>): Promise<T> {
   const result = await resultPromise
   if (result.ok) {
@@ -286,6 +320,8 @@ export function registerBackendIpc(): BackendContext {
   const shellConnector = new ShellConnector()
   const portPolicyService = new PortPolicyService(workspaceRepository)
   const settingsModule = new SettingsModule(settingsRepository, runtime, vscodeConnector)
+  const secretStore = new SecretStore()
+  const githubModule = new GitHubModule(githubRepository, workspaceRepository, secretStore)
   const windowManager = new WindowManager()
   const workspaceModule = new WorkspaceModule(
     workspaceRepository,
@@ -295,12 +331,11 @@ export function registerBackendIpc(): BackendContext {
     shellConnector,
     settingsRepository,
     portPolicyService,
-    windowManager
+    windowManager,
+    async () => githubModule.installStart()
   )
-  const secretStore = new SecretStore()
   const mcpModule = new MCPModule(mcpRepository, secretStore, runtime, logging)
   const layoutModule = new LayoutModule(workspaceRepository, windowManager, workspaceModule, logging)
-  const githubModule = new GitHubModule(githubRepository, workspaceRepository, secretStore)
 
   logging.runRetention(30)
 
@@ -373,6 +408,7 @@ export function registerBackendIpc(): BackendContext {
     const { workspaceId } = validateLayoutWorkspacePayload(payload)
     return unwrapModuleResult(layoutModule.closeAllManagedWindows(workspaceId))
   })
+  dispatcher.register('github.install.start', async () => githubModule.installStart())
   dispatcher.register('github.oauth.start', async () => githubModule.oauthStart())
   dispatcher.register('github.oauth.poll', async (payload) => githubModule.oauthPoll(ensureString(payload, 'deviceCode')))
   dispatcher.register('github.oauth.cancel', async (payload) => githubModule.oauthCancel(ensureString(payload, 'deviceCode')))
@@ -384,6 +420,16 @@ export function registerBackendIpc(): BackendContext {
   dispatcher.register('github.workspaceRepo.list', async (payload) => githubModule.listWorkspaceRepos(ensureString(payload, 'workspaceId')))
   dispatcher.register('github.workspaceRepo.unbind', async (payload) => githubModule.unbindWorkspaceRepo(validateGithubWorkspaceBindingDelete(payload)))
   dispatcher.register('github.auth.tokenForRepo', async (payload) => githubModule.tokenForRepo(validateGithubRepoTokenInput(payload)))
+  dispatcher.register('github.overlord.publish.start', async (payload) =>
+    githubModule.overlordPublishStart(validateGithubOverlordPublishInput(payload))
+  )
+  dispatcher.register('github.overlord.publish.status', async (payload) => {
+    const { workspaceId, sessionId } = validateGithubOverlordStatusInput(payload)
+    return githubModule.overlordPublishStatus(workspaceId, sessionId)
+  })
+  dispatcher.register('github.overlord.pr.createOrUpdate', async (payload) =>
+    githubModule.overlordPrCreateOrUpdate(validateGithubOverlordPublishInput(payload))
+  )
 
   return {
     workspaceModule,

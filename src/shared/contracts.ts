@@ -218,9 +218,15 @@ export interface GitHubOAuthPollResult {
   connected?: boolean
 }
 
+export interface GitHubInstallStartResult {
+  installUrl: string
+  appSlug?: string
+  appName?: string
+}
+
 export interface GitHubOAuthConnectionStatus {
   connected: boolean
-  authMode?: 'github_app_oauth'
+  authMode?: 'github_app_install' | 'github_app_oauth'
   login?: string
   installationsCount?: number
   scope?: string
@@ -281,6 +287,47 @@ export interface GitHubRepoToken {
   accessMode: GitAccessMode
   token: string
   expiresAt: string
+}
+
+export interface GitHubOverlordPublishInput {
+  workspaceId: string
+  installationId: number
+  owner: string
+  repo: string
+  baseBranch: string
+  sessionId: string
+  title: string
+  summary?: string
+  reportPath?: string
+  repoPath?: string
+}
+
+export interface GitHubPullRequestSummary {
+  pullRequestNumber: number
+  pullRequestUrl: string
+  state: 'open' | 'closed'
+  title: string
+  baseBranch: string
+  headBranch: string
+}
+
+export interface GitHubOverlordPublishResult {
+  installationId: number
+  publishBranch: string
+  commitSha: string
+  pullRequestNumber?: number
+  pullRequestUrl?: string
+}
+
+export interface GitHubOverlordPublishStatus {
+  state: 'idle' | 'running' | 'completed' | 'failed'
+  workspaceId: string
+  sessionId: string
+  publishBranch?: string
+  commitSha?: string
+  pullRequestNumber?: number
+  pullRequestUrl?: string
+  error?: string
 }
 
 export interface DockerHealth {
@@ -356,6 +403,7 @@ export type IpcChannel =
   | 'layout.preset.delete'
   | 'layout.preset.load'
   | 'layout.managedWindows.closeAll'
+  | 'github.install.start'
   | 'github.oauth.start'
   | 'github.oauth.poll'
   | 'github.oauth.cancel'
@@ -367,6 +415,9 @@ export type IpcChannel =
   | 'github.workspaceRepo.list'
   | 'github.workspaceRepo.unbind'
   | 'github.auth.tokenForRepo'
+  | 'github.overlord.publish.start'
+  | 'github.overlord.publish.status'
+  | 'github.overlord.pr.createOrUpdate'
 
 export interface IpcApi {
   workspace: {
@@ -411,6 +462,7 @@ export interface IpcApi {
     closeAllManaged: (workspaceId: string) => Promise<IpcResult<LayoutCloseAllResult>>
   }
   github: {
+    installStart: () => Promise<IpcResult<GitHubInstallStartResult>>
     oauthStart: () => Promise<IpcResult<GitHubOAuthStartResult>>
     oauthPoll: (deviceCode: string) => Promise<IpcResult<GitHubOAuthPollResult>>
     oauthCancel: (deviceCode: string) => Promise<IpcResult<{ canceled: boolean }>>
@@ -422,5 +474,8 @@ export interface IpcApi {
     listWorkspaceRepos: (workspaceId: string) => Promise<IpcResult<WorkspaceRepoBinding[]>>
     unbindWorkspaceRepo: (input: WorkspaceRepoBindingDeleteInput) => Promise<IpcResult<{ removed: boolean }>>
     tokenForRepo: (input: GitHubRepoTokenInput) => Promise<IpcResult<GitHubRepoToken>>
+    overlordPublishStart: (input: GitHubOverlordPublishInput) => Promise<IpcResult<GitHubOverlordPublishResult>>
+    overlordPublishStatus: (workspaceId: string, sessionId: string) => Promise<IpcResult<GitHubOverlordPublishStatus>>
+    overlordPrCreateOrUpdate: (input: GitHubOverlordPublishInput) => Promise<IpcResult<GitHubPullRequestSummary>>
   }
 }

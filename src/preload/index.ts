@@ -44,6 +44,7 @@ const appApi: IpcApi = {
     closeAllManaged: (workspaceId) => ipcRenderer.invoke('layout.managedWindows.closeAll', { workspaceId })
   },
   github: {
+    installStart: () => ipcRenderer.invoke('github.install.start'),
     oauthStart: () => ipcRenderer.invoke('github.oauth.start'),
     oauthPoll: (deviceCode) => ipcRenderer.invoke('github.oauth.poll', deviceCode),
     oauthCancel: (deviceCode) => ipcRenderer.invoke('github.oauth.cancel', deviceCode),
@@ -54,7 +55,11 @@ const appApi: IpcApi = {
     bindWorkspaceRepo: (input) => ipcRenderer.invoke('github.workspaceRepo.bind', input),
     listWorkspaceRepos: (workspaceId) => ipcRenderer.invoke('github.workspaceRepo.list', workspaceId),
     unbindWorkspaceRepo: (input) => ipcRenderer.invoke('github.workspaceRepo.unbind', input),
-    tokenForRepo: (input) => ipcRenderer.invoke('github.auth.tokenForRepo', input)
+    tokenForRepo: (input) => ipcRenderer.invoke('github.auth.tokenForRepo', input),
+    overlordPublishStart: (input) => ipcRenderer.invoke('github.overlord.publish.start', input),
+    overlordPublishStatus: (workspaceId, sessionId) =>
+      ipcRenderer.invoke('github.overlord.publish.status', { workspaceId, sessionId }),
+    overlordPrCreateOrUpdate: (input) => ipcRenderer.invoke('github.overlord.pr.createOrUpdate', input)
   }
 }
 

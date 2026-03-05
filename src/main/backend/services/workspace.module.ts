@@ -26,6 +26,8 @@ const DEFAULT_WORKSPACE_ENV: Record<string, string> = {
   HOSTNAME: '0.0.0.0'
 }
 const GITHUB_WORKSPACE_ENV_KEYS = [
+  'AIB_GITHUB_APP_INSTALL_URL',
+  'AIB_GITHUB_APP_SLUG',
   'AIB_GITHUB_OAUTH_CLIENT_ID',
   'AIB_GITHUB_OAUTH_SCOPE'
 ] as const
@@ -42,7 +44,8 @@ export class WorkspaceModule {
     private readonly shellConnector: ShellConnector,
     private readonly settingsRepository: SettingsRepository,
     private readonly portPolicyService: PortPolicyService,
-    private readonly windowManager: WindowManager
+    private readonly windowManager: WindowManager,
+    private readonly githubInstallResolver?: () => Promise<{ installUrl: string; appSlug?: string }>
   ) { }
 
   async list(): Promise<Workspace[]> {
@@ -107,12 +110,13 @@ export class WorkspaceModule {
     const containerName = `aib-${name.toLowerCase()}-${id.slice(0, 8)}`
     const volumeName = `aib-volume-${id}`
 
+    const resolvedEnvironment = await this.mergeWorkspaceEnvironment(input.environment)
     await this.runtime.createWorkspaceRuntime({
       containerName,
       volumeName,
       baseImage: input.baseImage,
       ports: requestedPorts,
-      environment: this.mergeWorkspaceEnvironment(input.environment)
+      environment: resolvedEnvironment
     })
 
     const record = this.workspaceRepository.create({
@@ -320,7 +324,7 @@ export class WorkspaceModule {
     }))
   }
 
-  private mergeWorkspaceEnvironment(input: Record<string, string> | undefined): Record<string, string> {
+  private async mergeWorkspaceEnvironment(input: Record<string, string> | undefined): Promise<Record<string, string>> {
     const merged: Record<string, string> = { ...input }
     for (const [key, value] of Object.entries(DEFAULT_WORKSPACE_ENV)) {
       if (!merged[key]) {
@@ -332,6 +336,27 @@ export class WorkspaceModule {
       const hostValue = process.env[key]
       if (hostValue && !merged[key]) {
         merged[key] = hostValue
+      }
+    }
+
+    if (!merged.AIB_GITHUB_APP_INSTALL_URL) {
+      if (merged.AIB_GITHUB_APP_SLUG) {
+        merged.AIB_GITHUB_APP_INSTALL_URL = `https://github.com/apps/${merged.AIB_GITHUB_APP_SLUG}/installations/new`
+      } else if (this.githubInstallResolver) {
+        try {
+          const resolved = await this.githubInstallResolver()
+          if (resolved.installUrl && !merged.AIB_GITHUB_APP_INSTALL_URL) {
+            merged.AIB_GITHUB_APP_INSTALL_URL = resolved.installUrl
+          }
+          if (resolved.appSlug && !merged.AIB_GITHUB_APP_SLUG) {
+            merged.AIB_GITHUB_APP_SLUG = resolved.appSlug
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error)
+          this.logging.logApp('warn', 'workspace.env.githubInstallUrl', 'Could not auto-resolve GitHub install URL for workspace environment.', {
+            technicalDetail: detail
+          })
+        }
       }
     }
 
